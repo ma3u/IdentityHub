@@ -37,9 +37,9 @@ public class VerifiableCredentialManifestToVerifiableCredentialResourceTransform
     @Override
     public @Nullable VerifiableCredentialResource transform(@NotNull VerifiableCredentialManifest manifest, @NotNull TransformerContext transformerContext) {
         var container = manifest.getVerifiableCredentialContainer();
-        return VerifiableCredentialResource.Builder.newInstance()
+        return VerifiableCredentialResource.Builder.newHolder()
                 .id(manifest.getId())
-                .participantId(manifest.getParticipantId())
+                .participantContextId(manifest.getParticipantContextId())
                 .issuerId(container.credential().getIssuer().id())
                 .holderId(container.credential().getCredentialSubject().stream().findFirst().get().getId())
                 .state(VcStatus.ISSUED)

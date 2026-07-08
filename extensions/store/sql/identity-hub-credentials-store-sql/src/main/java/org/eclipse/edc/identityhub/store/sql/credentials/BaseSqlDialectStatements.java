@@ -30,12 +30,14 @@ public class BaseSqlDialectStatements implements CredentialStoreStatements {
                 .column(getIssuerIdColumn())
                 .column(getHolderIdColumn())
                 .column(getVcStateColumn())
+                .jsonColumn(getMetadataColumn())
                 .jsonColumn(getIssuancePolicyColumn())
                 .jsonColumn(getReissuancePolicyColumn())
                 .column(getVcFormatColumn())
                 .column(getRawVcColumn())
                 .jsonColumn(getVerifiableCredentialColumn())
-                .column(getParticipantIdColumn())
+                .column(getParticipantContextIdColumn())
+                .column(getUsageColumn())
                 .insertInto(getCredentialResourceTable());
     }
 
@@ -47,12 +49,14 @@ public class BaseSqlDialectStatements implements CredentialStoreStatements {
                 .column(getIssuerIdColumn())
                 .column(getHolderIdColumn())
                 .column(getVcStateColumn())
+                .jsonColumn(getMetadataColumn())
                 .jsonColumn(getIssuancePolicyColumn())
                 .jsonColumn(getReissuancePolicyColumn())
                 .column(getVcFormatColumn())
                 .column(getRawVcColumn())
                 .jsonColumn(getVerifiableCredentialColumn())
-                .column(getParticipantIdColumn())
+                .column(getParticipantContextIdColumn())
+                .column(getUsageColumn())
                 .update(getCredentialResourceTable(), getIdColumn());
     }
 

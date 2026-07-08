@@ -15,10 +15,10 @@
 package org.eclipse.edc.identityhub.publisher.did.local;
 
 import org.eclipse.edc.iam.did.spi.document.DidDocument;
-import org.eclipse.edc.identithub.spi.did.events.DidDocumentEvent;
-import org.eclipse.edc.identithub.spi.did.events.DidDocumentListener;
-import org.eclipse.edc.identithub.spi.did.events.DidDocumentPublished;
-import org.eclipse.edc.identithub.spi.did.events.DidDocumentUnpublished;
+import org.eclipse.edc.identityhub.spi.did.events.DidDocumentEvent;
+import org.eclipse.edc.identityhub.spi.did.events.DidDocumentListener;
+import org.eclipse.edc.identityhub.spi.did.events.DidDocumentPublished;
+import org.eclipse.edc.identityhub.spi.did.events.DidDocumentUnpublished;
 import org.eclipse.edc.spi.event.EventEnvelope;
 import org.eclipse.edc.spi.event.EventRouter;
 
@@ -35,18 +35,18 @@ public class DidDocumentListenerImpl implements DidDocumentListener {
     }
 
     @Override
-    public void published(DidDocument document, String participantId) {
+    public void published(DidDocument document, String participantContextId) {
         var event = DidDocumentPublished.Builder.newInstance()
-                .participantId(participantId)
+                .participantContextId(participantContextId)
                 .did(document.getId())
                 .build();
         publish(event);
     }
 
     @Override
-    public void unpublished(DidDocument document, String participantId) {
+    public void unpublished(DidDocument document, String participantContextId) {
         var event = DidDocumentUnpublished.Builder.newInstance()
-                .participantId(participantId)
+                .participantContextId(participantContextId)
                 .did(document.getId())
                 .build();
         publish(event);

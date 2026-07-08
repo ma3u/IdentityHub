@@ -22,11 +22,8 @@ dependencies {
     api(libs.edc.spi.core)
     api(project(":spi:identity-hub-spi"))
     api(project(":spi:did-spi"))
-    implementation(project(":extensions:api:identity-api:api-configuration"))
-    implementation(project(":extensions:api:identity-api:validators"))
-    implementation(libs.edc.spi.validator)
-    implementation(libs.edc.spi.web)
-    implementation(libs.edc.lib.jerseyproviders)
+    implementation(project(":extensions:api:identity-api:identity-api-configuration"))
+    implementation(libs.edc.lib.core)
     implementation(libs.jakarta.rsApi)
     implementation(libs.jakarta.annotation)
 

@@ -14,10 +14,10 @@
 
 package org.eclipse.edc.identityhub.api;
 
-import org.eclipse.edc.identityhub.api.authentication.filter.RoleBasedAccessFeature;
+import org.eclipse.edc.api.authorization.filter.ScopeBasedAccessFeature;
 import org.eclipse.edc.identityhub.api.authentication.filter.ServicePrincipalAuthenticationFilter;
-import org.eclipse.edc.identityhub.spi.IdentityHubApiContext;
-import org.eclipse.edc.identityhub.spi.participantcontext.ParticipantContextService;
+import org.eclipse.edc.identityhub.spi.participantcontext.IdentityHubParticipantContextService;
+import org.eclipse.edc.identityhub.spi.webcontext.IdentityHubApiContext;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
 import org.eclipse.edc.spi.security.Vault;
@@ -34,7 +34,7 @@ public class ApiAuthenticationExtension implements ServiceExtension {
     @Inject
     private WebService webService;
     @Inject
-    private ParticipantContextService participantContextService;
+    private IdentityHubParticipantContextService participantContextService;
     @Inject
     private Vault vault;
 
@@ -46,7 +46,7 @@ public class ApiAuthenticationExtension implements ServiceExtension {
     @Override
     public void initialize(ServiceExtensionContext context) {
         var alias = IdentityHubApiContext.IDENTITY;
-        webService.registerResource(alias, new RoleBasedAccessFeature());
+        webService.registerResource(alias, new ScopeBasedAccessFeature());
         webService.registerResource(alias, new ServicePrincipalAuthenticationFilter(new ParticipantServicePrincipalResolver(participantContextService, vault)));
     }
 }

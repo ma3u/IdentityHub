@@ -14,14 +14,14 @@
 
 plugins {
     `java-library`
-    `java-test-fixtures`
     `maven-publish`
 }
 
 val swagger: String by project
 
 dependencies {
-    implementation(libs.edc.spi.identity.did) // ParticipantManifest#serviceEndpoint
-    implementation(libs.edc.sts.spi) // StsAccount
-    testImplementation(libs.edc.lib.json)
+    api(libs.edc.spi.core)
+    implementation(libs.edc.spi.core) // ParticipantManifest#serviceEndpoint
+    implementation(libs.opentelemetry.api)
+    testImplementation(libs.edc.lib.jsonld)
 }

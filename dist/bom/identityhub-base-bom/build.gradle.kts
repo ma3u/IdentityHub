@@ -17,30 +17,35 @@ plugins {
 }
 
 dependencies {
-    runtimeOnly(project(":core:presentation-api"))
-    runtimeOnly(project(":core:identity-hub-did"))
-    runtimeOnly(project(":core:identity-hub-core"))
-    runtimeOnly(project(":core:identity-hub-participants"))
-    runtimeOnly(project(":core:identity-hub-keypairs"))
-    runtimeOnly(project(":extensions:did:local-did-publisher"))
-    runtimeOnly(project(":extensions:common:credential-watchdog"))
-    runtimeOnly(project(":extensions:sts:sts-account-provisioner"))
-    runtimeOnly(project(":extensions:api:identity-api:did-api"))
-    runtimeOnly(project(":extensions:api:identity-api:participant-context-api"))
-    runtimeOnly(project(":extensions:api:identity-api:verifiable-credentials-api"))
-    runtimeOnly(project(":extensions:api:identity-api:keypair-api"))
-    runtimeOnly(project(":extensions:api:identity-api:api-configuration"))
-    runtimeOnly(project(":extensions:api:identityhub-api-authentication"))
-    runtimeOnly(project(":extensions:api:identityhub-api-authorization"))
+    implementation(project(":core:common-core"))
+    implementation(project(":core:identity-hub-did"))
+    implementation(project(":core:identity-hub-core"))
+    implementation(project(":core:identity-hub-participants"))
+    implementation(project(":core:identity-hub-keypairs"))
+    implementation(project(":extensions:did:local-did-publisher"))
+    implementation(project(":extensions:credentials:credential-offer-handler"))
+    implementation(project(":protocols:dcp:dcp-core"))
+    implementation(project(":protocols:dcp:dcp-identityhub:presentation-api"))
+    implementation(project(":protocols:dcp:dcp-identityhub:storage-api"))
+    implementation(project(":protocols:dcp:dcp-identityhub:credential-offer-api"))
+    implementation(project(":protocols:dcp:dcp-identityhub:dcp-identityhub-core"))
+
+    implementation(project(":extensions:common:credential-watchdog"))
+    implementation(project(":extensions:sts:sts-account-provisioner"))
+    implementation(project(":extensions:api:identity-api:did-api"))
+    implementation(project(":extensions:api:identity-api:participant-context-api"))
+    implementation(project(":extensions:api:identity-api:verifiable-credentials-api"))
+    implementation(project(":extensions:api:identity-api:keypair-api"))
+    implementation(project(":extensions:api:identity-api:identity-api-configuration"))
     runtimeOnly(libs.edc.identity.did.core)
     runtimeOnly(libs.edc.core.token)
+    runtimeOnly(libs.edc.core.participantcontext)
     runtimeOnly(libs.edc.api.version)
-
+    runtimeOnly(libs.edc.transaction.local) // needed by the PresentationCreatorRegistry
+    runtimeOnly(libs.edc.lib.core)
     runtimeOnly(libs.edc.identity.did.web)
     runtimeOnly(libs.edc.jsonld)
     runtimeOnly(libs.bundles.connector)
+    runtimeOnly(libs.edc.encryption.aes)
 }
 
-edcBuild {
-
-}

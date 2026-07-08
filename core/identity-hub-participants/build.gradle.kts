@@ -3,14 +3,14 @@ plugins {
 }
 
 dependencies {
-    api(project(":spi:identity-hub-spi"))
     api(project(":spi:did-spi"))
-    api(project(":spi:identity-hub-store-spi"))
-    api(libs.edc.spi.transaction)
-    implementation(project(":core:lib:keypair-lib"))
-    implementation(libs.edc.lib.common.crypto)
-    implementation(libs.edc.core.connector)
+    api(project(":spi:participant-context-spi"))
+    api(libs.edc.spi.core)
+    implementation(project(":spi:keypair-spi"))
+    implementation(libs.edc.spi.controlplane)
+    runtimeOnly(libs.bouncyCastle.bcprovJdk18on)
+    implementation(libs.opentelemetry.instrumentation.annotations)
 
-    testImplementation(libs.edc.lib.keys)
+    testImplementation(libs.edc.lib.core)
     testImplementation(libs.edc.junit)
 }

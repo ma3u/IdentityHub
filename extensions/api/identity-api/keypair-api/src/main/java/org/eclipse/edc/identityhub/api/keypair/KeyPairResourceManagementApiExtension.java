@@ -14,20 +14,18 @@
 
 package org.eclipse.edc.identityhub.api.keypair;
 
+import org.eclipse.edc.api.auth.spi.AuthorizationService;
 import org.eclipse.edc.identityhub.api.keypair.v1.unstable.GetAllKeyPairsApiController;
 import org.eclipse.edc.identityhub.api.keypair.v1.unstable.KeyPairResourceApiController;
-import org.eclipse.edc.identityhub.api.v1.validation.KeyDescriptorValidator;
-import org.eclipse.edc.identityhub.spi.AuthorizationService;
-import org.eclipse.edc.identityhub.spi.IdentityHubApiContext;
+import org.eclipse.edc.identityhub.api.keypair.validation.KeyDescriptorValidator;
 import org.eclipse.edc.identityhub.spi.keypair.KeyPairService;
 import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairResource;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantResource;
+import org.eclipse.edc.identityhub.spi.webcontext.IdentityHubApiContext;
+import org.eclipse.edc.participantcontext.spi.types.ParticipantResource;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
-import org.eclipse.edc.spi.EdcException;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.query.Criterion;
-import org.eclipse.edc.spi.query.QuerySpec;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
 import org.eclipse.edc.web.spi.WebService;
@@ -62,14 +60,13 @@ public class KeyPairResourceManagementApiExtension implements ServiceExtension {
         webService.registerResource(IdentityHubApiContext.IDENTITY, getAllApi);
     }
 
-    private ParticipantResource findById(String keyPairId) {
-        var q = QuerySpec.Builder.newInstance()
-                .filter(new Criterion("id", "=", keyPairId))
+    private ParticipantResource findById(String owner, String id) {
+        var query = KeyPairResource.queryById(id)
+                .filter(new Criterion("participantContextId", "=", owner))
                 .build();
-        return keyPairService.query(q)
-                .orElseThrow(f -> new EdcException(f.getFailureDetail()))
-                .stream()
-                .findFirst()
+        return keyPairService.query(query)
+                .map(list -> list.stream().findFirst().orElse(null))
                 .orElse(null);
     }
+
 }

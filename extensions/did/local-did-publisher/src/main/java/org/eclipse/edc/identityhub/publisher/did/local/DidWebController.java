@@ -14,6 +14,8 @@
 
 package org.eclipse.edc.identityhub.publisher.did.local;
 
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.instrumentation.annotations.WithSpan;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
@@ -21,10 +23,10 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.core.Context;
 import org.eclipse.edc.iam.did.spi.document.DidDocument;
-import org.eclipse.edc.identithub.spi.did.DidWebParser;
-import org.eclipse.edc.identithub.spi.did.model.DidResource;
-import org.eclipse.edc.identithub.spi.did.model.DidState;
-import org.eclipse.edc.identithub.spi.did.store.DidResourceStore;
+import org.eclipse.edc.identityhub.spi.did.DidWebParser;
+import org.eclipse.edc.identityhub.spi.did.model.DidResource;
+import org.eclipse.edc.identityhub.spi.did.model.DidState;
+import org.eclipse.edc.identityhub.spi.did.store.DidResourceStore;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.query.Criterion;
 import org.eclipse.edc.spi.query.QuerySpec;
@@ -53,6 +55,7 @@ public class DidWebController {
         this.didWebParser = didWebParser;
     }
 
+    @WithSpan(value = "did-document.resolve", kind = SpanKind.SERVER)
     @GET
     public DidDocument getDidDocument(@Context ContainerRequestContext context) {
 
@@ -68,7 +71,6 @@ public class DidWebController {
                 .filter(new Criterion("did", "=", did))
                 .build();
 
-        monitor.debug("Looking up '%s'".formatted(did));
         var dids = didResourceStore.query(q)
                 .stream()
                 .map(DidResource::getDocument)

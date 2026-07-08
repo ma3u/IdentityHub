@@ -14,15 +14,13 @@
 
 package org.eclipse.edc.identityhub.common.provisioner;
 
-import org.eclipse.edc.iam.identitytrust.sts.spi.model.StsAccount;
-import org.eclipse.edc.identityhub.spi.keypair.events.KeyPairRevoked;
-import org.eclipse.edc.identityhub.spi.keypair.events.KeyPairRotated;
-import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairResource;
-import org.eclipse.edc.identityhub.spi.participantcontext.AccountInfo;
+import org.eclipse.edc.iam.decentralizedclaims.sts.spi.model.StsAccount;
+import org.eclipse.edc.iam.decentralizedclaims.sts.spi.service.StsAccountService;
+import org.eclipse.edc.iam.decentralizedclaims.sts.spi.service.StsClientSecretGenerator;
+import org.eclipse.edc.identityhub.spi.participantcontext.AccountCredentials;
 import org.eclipse.edc.identityhub.spi.participantcontext.StsAccountProvisioner;
-import org.eclipse.edc.identityhub.spi.participantcontext.StsAccountService;
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextDeleted;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyDescriptor;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityHubParticipantContext;
 import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantManifest;
 import org.eclipse.edc.spi.event.Event;
 import org.eclipse.edc.spi.event.EventEnvelope;
@@ -30,14 +28,10 @@ import org.eclipse.edc.spi.event.EventSubscriber;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.result.ServiceResult;
 import org.eclipse.edc.spi.security.Vault;
-import org.jetbrains.annotations.Nullable;
-
-import java.util.Objects;
-
-import static java.util.Optional.ofNullable;
+import org.eclipse.edc.spi.telemetry.Telemetry;
 
 /**
- * AccountProvisioner, that synchronizes the {@link org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContext} object
+ * AccountProvisioner, that synchronizes the {@link IdentityHubParticipantContext} object
  * to {@link StsAccount} entries. That means, when a participant is created, this provisioner takes care of creating a corresponding
  * {@link StsAccount}, if the embedded STS is used.
  * When key pairs are revoked or rotated, the corresponding {@link StsAccount} entry is updated.
@@ -48,15 +42,17 @@ public class StsAccountProvisionerImpl implements EventSubscriber, StsAccountPro
     private final Vault vault;
     private final StsClientSecretGenerator stsClientSecretGenerator;
     private final StsAccountService stsAccountService;
+    private final Telemetry telemetry;
 
     public StsAccountProvisionerImpl(Monitor monitor,
                                      Vault vault,
                                      StsClientSecretGenerator stsClientSecretGenerator,
-                                     StsAccountService stsAccountService) {
+                                     StsAccountService stsAccountService, Telemetry telemetry) {
         this.monitor = monitor;
         this.vault = vault;
         this.stsClientSecretGenerator = stsClientSecretGenerator;
         this.stsAccountService = stsAccountService;
+        this.telemetry = telemetry;
     }
 
     @Override
@@ -64,11 +60,9 @@ public class StsAccountProvisionerImpl implements EventSubscriber, StsAccountPro
         var payload = event.getPayload();
         ServiceResult<Void> result;
         if (payload instanceof ParticipantContextDeleted deletedEvent) {
-            result = stsAccountService.deleteAccount(deletedEvent.getParticipantId());
-        } else if (payload instanceof KeyPairRevoked kpe) {
-            result = updateStsClient(kpe.getKeyPairResource(), kpe.getParticipantId(), kpe.getNewKeyDescriptor());
-        } else if (payload instanceof KeyPairRotated kpr) {
-            result = updateStsClient(kpr.getKeyPairResource(), kpr.getParticipantId(), kpr.getNewKeyDescriptor());
+            result = telemetry.contextPropagationMiddleware(() -> {
+                return stsAccountService.deleteAccount(deletedEvent.getParticipantContextId());
+            }, deletedEvent).get();
         } else {
             result = ServiceResult.badRequest("Received event with unexpected payload type: %s".formatted(payload.getClass()));
         }
@@ -77,60 +71,19 @@ public class StsAccountProvisionerImpl implements EventSubscriber, StsAccountPro
     }
 
     @Override
-    public ServiceResult<AccountInfo> create(ParticipantManifest manifest) {
+    public ServiceResult<AccountCredentials> create(ParticipantManifest manifest) {
 
-        var secretAlias = ofNullable(manifest.getProperty(CLIENT_SECRET_PROPERTY))
-                .map(Object::toString)
-                .orElseGet(() -> manifest.getParticipantId() + "-sts-client-secret");
+        var secretAlias = manifest.clientSecretAlias();
         var createResult = stsAccountService.createAccount(manifest, secretAlias)
                 .map(v -> stsClientSecretGenerator.generateClientSecret(null))
-                .map(secret -> new AccountInfo(manifest.getDid(), secret))
-                .onSuccess(accountInfo -> {
+                .map(secret -> new AccountCredentials(manifest.getDid(), secret))
+                .onSuccess(accountCredentials -> {
                     // the vault's result does not influence the service result, since that may cause the transaction to roll back,
                     // but vaults aren't transactional resources
-                    vault.storeSecret(secretAlias, accountInfo.clientSecret())
+                    vault.storeSecret(manifest.getParticipantContextId(), secretAlias, accountCredentials.clientSecret())
                             .onFailure(e -> monitor.severe(e.getFailureDetail()));
                 });
 
         return createResult.succeeded() ? ServiceResult.success(createResult.getContent()) : ServiceResult.badRequest(createResult.getFailureDetail());
-    }
-
-
-    private ServiceResult<Void> updateStsClient(KeyPairResource oldKeyResource, String participantId, @Nullable KeyDescriptor newKeyDescriptor) {
-
-        var findResult = stsAccountService.findById(participantId);
-
-        return findResult.compose(existingAccount -> {
-            if (Objects.equals(oldKeyResource.getPrivateKeyAlias(), existingAccount.getPrivateKeyAlias())) {
-                return ServiceResult.success(); // the revoked/rotated key pair does not belong to this STS Client
-            }
-            String newAlias = "";
-            String newReference = "";
-
-            if (newKeyDescriptor != null) {
-                var publicKeyRef = newKeyDescriptor.getKeyId();
-                // check that key-id contains the DID
-                if (!publicKeyRef.startsWith(existingAccount.getDid())) {
-                    publicKeyRef = existingAccount.getDid() + "#" + publicKeyRef;
-                }
-                newAlias = newKeyDescriptor.getPrivateKeyAlias();
-                newReference = publicKeyRef;
-            }
-            var updatedAccount = setKeyAliases(existingAccount, newAlias, newReference);
-            return stsAccountService.updateAccount(updatedAccount);
-        });
-    }
-
-
-    private StsAccount setKeyAliases(StsAccount stsClient, String privateKeyAlias, String publicKeyReference) {
-        return StsAccount.Builder.newInstance()
-                .id(stsClient.getId())
-                .clientId(stsClient.getClientId())
-                .did(stsClient.getDid())
-                .name(stsClient.getName())
-                .secretAlias(stsClient.getSecretAlias())
-                .privateKeyAlias(privateKeyAlias)
-                .publicKeyReference(publicKeyReference)
-                .build();
     }
 }

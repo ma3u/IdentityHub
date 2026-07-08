@@ -25,14 +25,22 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import org.eclipse.edc.api.auth.spi.AuthorizationService;
+import org.eclipse.edc.api.auth.spi.RequiredScope;
 import org.eclipse.edc.identityhub.api.Versions;
-import org.eclipse.edc.identityhub.api.v1.validation.VerifiableCredentialManifestValidator;
-import org.eclipse.edc.identityhub.spi.AuthorizationService;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContext;
-import org.eclipse.edc.identityhub.spi.store.CredentialStore;
+import org.eclipse.edc.identityhub.api.verifiablecredential.validation.VerifiableCredentialManifestValidator;
+import org.eclipse.edc.identityhub.api.verifiablecredentials.v1.unstable.model.CredentialRequestDto;
+import org.eclipse.edc.identityhub.api.verifiablecredentials.v1.unstable.model.HolderCredentialRequestDto;
+import org.eclipse.edc.identityhub.spi.credential.request.model.HolderCredentialRequest;
+import org.eclipse.edc.identityhub.spi.credential.request.model.RequestedCredential;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityHubParticipantContext;
+import org.eclipse.edc.identityhub.spi.transformation.DiscriminatorMappingRegistry;
+import org.eclipse.edc.identityhub.spi.verifiablecredentials.CredentialRequestManager;
 import org.eclipse.edc.identityhub.spi.verifiablecredentials.model.VerifiableCredentialManifest;
 import org.eclipse.edc.identityhub.spi.verifiablecredentials.model.VerifiableCredentialResource;
+import org.eclipse.edc.identityhub.spi.verifiablecredentials.store.CredentialStore;
 import org.eclipse.edc.spi.query.Criterion;
 import org.eclipse.edc.spi.query.QuerySpec;
 import org.eclipse.edc.spi.result.ServiceResult;
@@ -43,35 +51,48 @@ import org.eclipse.edc.web.spi.exception.ObjectNotFoundException;
 import org.eclipse.edc.web.spi.exception.ValidationFailureException;
 import org.jetbrains.annotations.Nullable;
 
+import java.net.URI;
 import java.util.Collection;
+import java.util.Map;
+import java.util.UUID;
 
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
-import static org.eclipse.edc.identityhub.spi.AuthorizationResultHandler.exceptionMapper;
-import static org.eclipse.edc.identityhub.spi.participantcontext.ParticipantContextId.onEncoded;
+import static java.util.Optional.ofNullable;
+import static org.eclipse.edc.identityhub.spi.authorization.AuthorizationResultHandler.exceptionMapper;
 import static org.eclipse.edc.spi.result.ServiceResult.badRequest;
 
 @Consumes(APPLICATION_JSON)
 @Produces(APPLICATION_JSON)
-@Path(Versions.UNSTABLE + "/participants/{participantId}/credentials")
+@Path(Versions.UNSTABLE + "/participants/{participantContextId}/credentials")
 public class VerifiableCredentialsApiController implements VerifiableCredentialsApi {
 
     private final CredentialStore credentialStore;
     private final AuthorizationService authorizationService;
     private final VerifiableCredentialManifestValidator validator;
     private final TypeTransformerRegistry typeTransformerRegistry;
+    private final CredentialRequestManager credentialRequestService;
+    private final DiscriminatorMappingRegistry discriminatorMappingRegistry;
 
-    public VerifiableCredentialsApiController(CredentialStore credentialStore, AuthorizationService authorizationService, VerifiableCredentialManifestValidator validator, TypeTransformerRegistry typeTransformerRegistry) {
+    public VerifiableCredentialsApiController(CredentialStore credentialStore,
+                                              AuthorizationService authorizationService,
+                                              VerifiableCredentialManifestValidator validator,
+                                              TypeTransformerRegistry typeTransformerRegistry,
+                                              CredentialRequestManager credentialRequestService,
+                                              DiscriminatorMappingRegistry discriminatorMappingRegistry) {
         this.credentialStore = credentialStore;
         this.authorizationService = authorizationService;
         this.validator = validator;
         this.typeTransformerRegistry = typeTransformerRegistry;
+        this.credentialRequestService = credentialRequestService;
+        this.discriminatorMappingRegistry = discriminatorMappingRegistry;
     }
 
     @GET
     @Path("/{credentialId}")
+    @RequiredScope("identity-api:credentials:read")
     @Override
-    public VerifiableCredentialResource getCredential(@PathParam("credentialId") String id, @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, id, VerifiableCredentialResource.class)
+    public VerifiableCredentialResource getCredential(@PathParam("participantContextId") String participantContextId, @PathParam("credentialId") String id, @Context SecurityContext securityContext) {
+        authorizationService.authorize(securityContext, participantContextId, id, VerifiableCredentialResource.class)
                 .orElseThrow(exceptionMapper(VerifiableCredentialResource.class, id));
 
         var result = credentialStore.query(QuerySpec.Builder.newInstance().filter(new Criterion("id", "=", id)).build())
@@ -80,12 +101,12 @@ public class VerifiableCredentialsApiController implements VerifiableCredentials
     }
 
     @POST
+    @RequiredScope("identity-api:credentials:write")
     @Override
-    public void addCredential(@PathParam("participantId") String participantId, VerifiableCredentialManifest manifest, @Context SecurityContext securityContext) {
+    public void addCredential(@PathParam("participantContextId") String participantContextId, VerifiableCredentialManifest manifest, @Context SecurityContext securityContext) {
         validator.validate(manifest).orElseThrow(ValidationFailureException::new);
 
-        var decoded = onEncoded(participantId).orElseThrow(InvalidRequestException::new);
-        authorizationService.isAuthorized(securityContext, decoded, ParticipantContext.class)
+        authorizationService.authorize(securityContext, participantContextId, participantContextId, IdentityHubParticipantContext.class)
                 .compose(u -> typeTransformerRegistry.transform(manifest, VerifiableCredentialResource.class)
                         .map(ServiceResult::success)
                         .orElse(failure -> badRequest(failure.getFailureDetail())))
@@ -94,11 +115,12 @@ public class VerifiableCredentialsApiController implements VerifiableCredentials
     }
 
     @PUT
+    @RequiredScope("identity-api:credentials:write")
     @Override
-    public void updateCredential(VerifiableCredentialManifest manifest, @Context SecurityContext securityContext) {
+    public void updateCredential(@PathParam("participantContextId") String participantContextId, VerifiableCredentialManifest manifest, @Context SecurityContext securityContext) {
         validator.validate(manifest).orElseThrow(ValidationFailureException::new);
 
-        authorizationService.isAuthorized(securityContext, manifest.getId(), VerifiableCredentialResource.class)
+        authorizationService.authorize(securityContext, participantContextId, manifest.getId(), VerifiableCredentialResource.class)
                 .compose(u -> typeTransformerRegistry.transform(manifest, VerifiableCredentialResource.class)
                         .map(ServiceResult::success)
                         .orElse(failure -> badRequest(failure.getFailureDetail())))
@@ -107,31 +129,79 @@ public class VerifiableCredentialsApiController implements VerifiableCredentials
     }
 
     @GET
+    @RequiredScope("identity-api:credentials:read")
     @Override
-    public Collection<VerifiableCredentialResource> queryCredentialsByType(@Nullable @QueryParam("type") String type, @Context SecurityContext securityContext) {
+    public Collection<VerifiableCredentialResource> queryCredentialsByType(@PathParam("participantContextId") String participantContextId, @Nullable @QueryParam("type") String type, @Context SecurityContext securityContext) {
         var query = QuerySpec.Builder.newInstance();
 
         if (!StringUtils.isNullOrEmpty(type)) {
-            query.filter(new Criterion("verifiableCredential.credential.types", "contains", type));
+            query.filter(new Criterion("verifiableCredential.credential.type", "contains", type));
         }
 
         return credentialStore.query(query.build())
                 .orElseThrow(InvalidRequestException::new)
                 .stream()
-                .filter(vcr -> authorizationService.isAuthorized(securityContext, vcr.getId(), VerifiableCredentialResource.class).succeeded())
+                .filter(vcr -> authorizationService.authorize(securityContext, participantContextId, vcr.getId(), VerifiableCredentialResource.class).succeeded())
                 .toList();
     }
 
     @DELETE
     @Path("/{credentialId}")
+    @RequiredScope("identity-api:credentials:write")
     @Override
-    public void deleteCredential(@PathParam("credentialId") String id, @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, id, VerifiableCredentialResource.class)
+    public void deleteCredential(@PathParam("participantContextId") String participantContextId, @PathParam("credentialId") String id, @Context SecurityContext securityContext) {
+        authorizationService.authorize(securityContext, participantContextId, id, VerifiableCredentialResource.class)
                 .orElseThrow(exceptionMapper(VerifiableCredentialResource.class, id));
         var res = credentialStore.deleteById(id);
         if (res.failed()) {
             throw exceptionMapper(VerifiableCredentialResource.class, id).apply(ServiceResult.fromFailure(res).getFailure());
         }
+    }
+
+    @POST
+    @Path("/request")
+    @RequiredScope("identity-api:credentials:write")
+    @Override
+    public Response requestCredential(@PathParam("participantContextId") String participantContextId, CredentialRequestDto credentialRequestDto, @Context SecurityContext securityContext) {
+        authorizationService.authorize(securityContext, participantContextId, participantContextId, IdentityHubParticipantContext.class)
+                .orElseThrow(exceptionMapper(IdentityHubParticipantContext.class, participantContextId));
+
+        var holderPid = ofNullable(credentialRequestDto.holderPid()).orElseGet(() -> UUID.randomUUID().toString());
+        var requestParameters = credentialRequestDto.credentials().stream().map(cd -> new RequestedCredential(cd.id(), cd.type(), cd.format())).toList();
+
+        return credentialRequestService.initiateRequest(participantContextId, credentialRequestDto.issuerDid(), holderPid, requestParameters)
+                .map(id -> Response.created(URI.create(Versions.UNSTABLE + "/participants/%s/credentials/request/%s".formatted(participantContextId, id))).build())
+                .orElseThrow(exceptionMapper(CredentialRequestDto.class));
+    }
+
+    @GET
+    @Path("/request/{holderPid}")
+    @RequiredScope("identity-api:credentials:read")
+    @Override
+    public HolderCredentialRequestDto getCredentialRequest(@PathParam("participantContextId") String participantContextId,
+                                                           @PathParam("holderPid") String holderPid,
+                                                           @Context SecurityContext securityContext) {
+
+        authorizationService.authorize(securityContext, participantContextId, participantContextId, IdentityHubParticipantContext.class)
+                .orElseThrow(exceptionMapper(IdentityHubParticipantContext.class, participantContextId));
+
+        return ofNullable(credentialRequestService.findById(holderPid))
+                .map(req -> new HolderCredentialRequestDto(req.getIssuerDid(), req.getHolderPid(), req.getIssuerPid(), req.stateAsString(), req.getIdsAndFormats()))
+                .orElseThrow(() -> new ObjectNotFoundException(HolderCredentialRequest.class, holderPid));
+    }
+
+    @POST
+    @Path("/discriminator")
+    @RequiredScope("identity-api:credentials:write")
+    @Override
+    public void addDiscriminatorMapping(@PathParam("participantContextId") String participantContextId,
+                                        Map<String, String> discriminatorMappings,
+                                        @Context SecurityContext securityContext) {
+
+        authorizationService.authorize(securityContext, participantContextId, participantContextId, IdentityHubParticipantContext.class)
+                .orElseThrow(exceptionMapper(IdentityHubParticipantContext.class, participantContextId));
+
+        discriminatorMappings.forEach(discriminatorMappingRegistry::addMapping);
     }
 
 }

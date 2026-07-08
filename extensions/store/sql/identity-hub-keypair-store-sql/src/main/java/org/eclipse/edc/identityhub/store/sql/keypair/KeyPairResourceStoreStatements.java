@@ -14,13 +14,13 @@
 
 package org.eclipse.edc.identityhub.store.sql.keypair;
 
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContext;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityHubParticipantContext;
 import org.eclipse.edc.spi.query.QuerySpec;
 import org.eclipse.edc.sql.statement.SqlStatements;
 import org.eclipse.edc.sql.translation.SqlQueryStatement;
 
 /**
- * Defines SQL-statements and column names for use with a SQL-based {@link ParticipantContext}
+ * Defines SQL-statements and column names for use with a SQL-based {@link IdentityHubParticipantContext}
  */
 public interface KeyPairResourceStoreStatements extends SqlStatements {
     default String getTableName() {
@@ -31,8 +31,8 @@ public interface KeyPairResourceStoreStatements extends SqlStatements {
         return "id";
     }
 
-    default String getParticipantIdColumn() {
-        return "participant_id";
+    default String getParticipantContextIdColumn() {
+        return "participant_context_id";
     }
 
     default String getTimestampColumn() {
@@ -73,6 +73,10 @@ public interface KeyPairResourceStoreStatements extends SqlStatements {
 
     default String getKeyContextColumn() {
         return "key_context";
+    }
+
+    default String getUsageColumn() {
+        return "usage";
     }
 
     String getInsertTemplate();

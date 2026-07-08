@@ -15,12 +15,12 @@
 package org.eclipse.edc.identityhub.api.didmanagement.v1.unstable;
 
 import io.restassured.specification.RequestSpecification;
+import org.eclipse.edc.api.auth.spi.AuthorizationService;
 import org.eclipse.edc.iam.did.spi.document.DidDocument;
 import org.eclipse.edc.iam.did.spi.document.Service;
-import org.eclipse.edc.identithub.spi.did.DidDocumentService;
-import org.eclipse.edc.identithub.spi.did.model.DidResource;
 import org.eclipse.edc.identityhub.api.Versions;
-import org.eclipse.edc.identityhub.spi.AuthorizationService;
+import org.eclipse.edc.identityhub.spi.did.DidDocumentService;
+import org.eclipse.edc.identityhub.spi.did.model.DidResource;
 import org.eclipse.edc.junit.annotations.ApiTest;
 import org.eclipse.edc.spi.query.Criterion;
 import org.eclipse.edc.spi.query.QuerySpec;
@@ -30,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.Base64;
 import java.util.List;
 
 import static io.restassured.RestAssured.given;
@@ -54,7 +55,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
     @BeforeEach
     void setUp() {
-        when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.success());
+        when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.success());
     }
 
     @Override
@@ -76,7 +77,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.removeService(eq(TEST_DID), anyString())).thenReturn(ServiceResult.success());
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(TEST_DID))
+                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(anyOf(equalTo(200), equalTo(204)));
@@ -86,14 +87,14 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
         @Test
         void removeEndpoint_unauthorized403() {
-            when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
+            when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(TEST_DID))
+                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(403);
-            verify(authService).isAuthorized(any(), anyString(), eq(DidResource.class));
+            verify(authService).authorize(any(), anyString(), anyString(), eq(DidResource.class));
             verifyNoMoreInteractions(didDocumentServiceMock, authService);
         }
 
@@ -103,7 +104,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.publish(eq(TEST_DID))).thenReturn(ServiceResult.success());
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .delete("/%s/endpoints?serviceId=test-service-id&autoPublish=true".formatted(TEST_DID))
+                    .delete("/%s/endpoints?serviceId=test-service-id&autoPublish=true".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(anyOf(equalTo(200), equalTo(204)));
@@ -119,7 +120,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.publish(eq(TEST_DID))).thenReturn(ServiceResult.badRequest("publisher not reachable"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .delete("/%s/endpoints?serviceId=test-service-id&autoPublish=true".formatted(TEST_DID))
+                    .delete("/%s/endpoints?serviceId=test-service-id&autoPublish=true".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(400);
@@ -134,7 +135,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.removeService(eq(TEST_DID), anyString())).thenReturn(ServiceResult.badRequest("service not found"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(TEST_DID))
+                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(400);
@@ -146,7 +147,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.removeService(eq(TEST_DID), anyString())).thenReturn(ServiceResult.notFound("did not found"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(TEST_DID))
+                    .delete("/%s/endpoints?serviceId=test-service-id".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(404);
@@ -161,7 +162,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.replaceService(eq(TEST_DID), any(Service.class))).thenReturn(ServiceResult.success());
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .patch("/%s/endpoints".formatted(TEST_DID))
+                    .patch("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(anyOf(equalTo(200), equalTo(204)));
@@ -171,14 +172,14 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
         @Test
         void replaceEndpoint_unauthorized403() {
-            when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
+            when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .patch("/%s/endpoints".formatted(TEST_DID))
+                    .patch("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(403);
-            verify(authService).isAuthorized(any(), anyString(), eq(DidResource.class));
+            verify(authService).authorize(any(), anyString(), anyString(), eq(DidResource.class));
             verifyNoMoreInteractions(didDocumentServiceMock, authService);
         }
 
@@ -189,7 +190,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .patch("/%s/endpoints?autoPublish=true".formatted(TEST_DID))
+                    .patch("/%s/endpoints?autoPublish=true".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(anyOf(equalTo(200), equalTo(204)));
@@ -205,7 +206,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .patch("/%s/endpoints?autoPublish=true".formatted(TEST_DID))
+                    .patch("/%s/endpoints?autoPublish=true".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(400);
@@ -219,7 +220,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.replaceService(eq(TEST_DID), any(Service.class))).thenReturn(ServiceResult.badRequest("service not found"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .patch("/%s/endpoints".formatted(TEST_DID))
+                    .patch("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(400);
@@ -231,7 +232,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.replaceService(eq(TEST_DID), any(Service.class))).thenReturn(ServiceResult.notFound("did not found"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .patch("/%s/endpoints".formatted(TEST_DID))
+                    .patch("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(404);
@@ -246,7 +247,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.addService(eq(TEST_DID), any(Service.class))).thenReturn(ServiceResult.success());
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .post("/%s/endpoints".formatted(TEST_DID))
+                    .post("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(anyOf(equalTo(200), equalTo(204)));
@@ -256,14 +257,14 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
         @Test
         void addEndpoint_unauthorized403() {
-            when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
+            when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .post("/%s/endpoints".formatted(TEST_DID))
+                    .post("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(403);
-            verify(authService).isAuthorized(any(), anyString(), eq(DidResource.class));
+            verify(authService).authorize(any(), anyString(), anyString(), eq(DidResource.class));
             verifyNoMoreInteractions(didDocumentServiceMock, authService);
         }
 
@@ -273,7 +274,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.publish(eq(TEST_DID))).thenReturn(ServiceResult.success());
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .post("/%s/endpoints?autoPublish=true".formatted(TEST_DID))
+                    .post("/%s/endpoints?autoPublish=true".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(anyOf(equalTo(200), equalTo(204)));
@@ -288,7 +289,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.publish(eq(TEST_DID))).thenReturn(ServiceResult.badRequest("publisher not working"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .post("/%s/endpoints?autoPublish=true".formatted(TEST_DID))
+                    .post("/%s/endpoints?autoPublish=true".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(400);
@@ -302,7 +303,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.addService(eq(TEST_DID), any(Service.class))).thenReturn(ServiceResult.conflict("exists"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .post("/%s/endpoints".formatted(TEST_DID))
+                    .post("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(409);
@@ -314,7 +315,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
             when(didDocumentServiceMock.addService(eq(TEST_DID), any(Service.class))).thenReturn(ServiceResult.notFound("did not found"));
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
-                    .post("/%s/endpoints".formatted(TEST_DID))
+                    .post("/%s/endpoints".formatted(Base64.getUrlEncoder().encodeToString(TEST_DID.getBytes())))
                     .then()
                     .log().ifValidationFails()
                     .statusCode(404);
@@ -362,7 +363,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
         void query_unauthorized403() {
             var resultList = List.of(createDidDocument().build());
             when(didDocumentServiceMock.queryDocuments(any())).thenReturn(ServiceResult.success(resultList));
-            when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test-message"));
+            when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test-message"));
             var q = QuerySpec.Builder.newInstance().build();
 
             var result = baseRequest()
@@ -375,7 +376,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
             assertThat(result).isEmpty();
 
-            verify(authService).isAuthorized(any(), anyString(), eq(DidResource.class));
+            verify(authService).authorize(any(), anyString(), anyString(), eq(DidResource.class));
             verify(didDocumentServiceMock).queryDocuments(eq(q));
             verifyNoMoreInteractions(didDocumentServiceMock, authService);
         }
@@ -400,7 +401,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
         @Test
         void unpublish_unauthorized403() {
-            when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
+            when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test message"));
 
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
@@ -409,7 +410,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
                     .log().ifValidationFails()
                     .statusCode(403);
 
-            verify(authService).isAuthorized(any(), anyString(), eq(DidResource.class));
+            verify(authService).authorize(any(), anyString(), anyString(), eq(DidResource.class));
             verifyNoMoreInteractions(didDocumentServiceMock, authService);
         }
 
@@ -470,7 +471,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
 
         @Test
         void publish_unauthorized403() {
-            when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test-msg"));
+            when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.unauthorized("test-msg"));
 
             baseRequest()
                     .body(new DidRequestPayload(TEST_DID))
@@ -478,7 +479,7 @@ class DidManagementApiControllerTest extends RestControllerTestBase {
                     .then()
                     .log().ifValidationFails()
                     .statusCode(403);
-            verify(authService).isAuthorized(any(), anyString(), eq(DidResource.class));
+            verify(authService).authorize(any(), anyString(), anyString(), eq(DidResource.class));
             verifyNoMoreInteractions(didDocumentServiceMock, authService);
         }
 

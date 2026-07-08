@@ -20,7 +20,7 @@ import org.eclipse.edc.sql.translation.TranslationMapping;
 public class KeyPairResourceMapping extends TranslationMapping {
     public KeyPairResourceMapping(BaseSqlDialectStatements stmt) {
         add("id", stmt.getIdColumn());
-        add("participantId", stmt.getParticipantIdColumn());
+        add("participantContextId", stmt.getParticipantContextIdColumn());
         add("timestamp", stmt.getTimestampColumn());
         add("keyId", stmt.getKeyIdColumn());
         add("groupName", stmt.getGroupNameColumn());
@@ -30,5 +30,6 @@ public class KeyPairResourceMapping extends TranslationMapping {
         add("serializedPublicKey", stmt.getSerializedPublicKeyColumn());
         add("privateKeyAlias", stmt.getPrivateKeyAliasColumn());
         add("state", stmt.getStateColumn());
+        add("usage", stmt.getUsageColumn());
     }
 }

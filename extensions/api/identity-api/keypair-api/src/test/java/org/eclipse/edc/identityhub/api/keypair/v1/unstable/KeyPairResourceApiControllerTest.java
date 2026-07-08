@@ -16,12 +16,13 @@ package org.eclipse.edc.identityhub.api.keypair.v1.unstable;
 
 import io.restassured.http.ContentType;
 import io.restassured.specification.RequestSpecification;
+import org.eclipse.edc.api.auth.spi.AuthorizationService;
 import org.eclipse.edc.identityhub.api.Versions;
-import org.eclipse.edc.identityhub.api.v1.validation.KeyDescriptorValidator;
-import org.eclipse.edc.identityhub.spi.AuthorizationService;
+import org.eclipse.edc.identityhub.api.keypair.validation.KeyDescriptorValidator;
 import org.eclipse.edc.identityhub.spi.keypair.KeyPairService;
 import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairResource;
 import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyDescriptor;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyPairUsage;
 import org.eclipse.edc.junit.annotations.ApiTest;
 import org.eclipse.edc.spi.result.ServiceResult;
 import org.eclipse.edc.web.jersey.testfixtures.RestControllerTestBase;
@@ -32,9 +33,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,7 +54,6 @@ import static org.mockito.Mockito.when;
 class KeyPairResourceApiControllerTest extends RestControllerTestBase {
 
     private static final String PARTICIPANT_ID = "test-participant";
-    private static final String PARTICIPANT_ID_ENCODED = Base64.getUrlEncoder().encodeToString(PARTICIPANT_ID.getBytes());
 
     private final KeyPairService keyPairService = mock();
     private final AuthorizationService authService = mock();
@@ -61,6 +61,7 @@ class KeyPairResourceApiControllerTest extends RestControllerTestBase {
     @NotNull
     private static KeyDescriptor.Builder createKeyDescriptor() {
         return KeyDescriptor.Builder.newInstance()
+                .usage(Set.of(KeyPairUsage.PRESENTATION_SIGNING))
                 .keyId("new-key-id")
                 .privateKeyAlias("test-alias")
                 .keyGeneratorParams(Map.of("algorithm", "EC", "curve", "secp256r1"));
@@ -68,7 +69,7 @@ class KeyPairResourceApiControllerTest extends RestControllerTestBase {
 
     @BeforeEach
     void setUp() {
-        when(authService.isAuthorized(any(), anyString(), any())).thenReturn(ServiceResult.success());
+        when(authService.authorize(any(), anyString(), anyString(), any())).thenReturn(ServiceResult.success());
     }
 
     @Test
@@ -113,7 +114,7 @@ class KeyPairResourceApiControllerTest extends RestControllerTestBase {
 
         verify(keyPairService).query(argThat(q -> {
             var criterion = q.getFilterExpression().get(0);
-            return criterion.getOperandLeft().equals("participantId") &&
+            return criterion.getOperandLeft().equals("participantContextId") &&
                     criterion.getOperator().equals("=") &&
                     criterion.getOperandRight().equals(PARTICIPANT_ID);
         }));
@@ -135,7 +136,7 @@ class KeyPairResourceApiControllerTest extends RestControllerTestBase {
 
         verify(keyPairService).query(argThat(q -> {
             var criterion = q.getFilterExpression().get(0);
-            return criterion.getOperandLeft().equals("participantId") &&
+            return criterion.getOperandLeft().equals("participantContextId") &&
                     criterion.getOperator().equals("=") &&
                     criterion.getOperandRight().equals(PARTICIPANT_ID);
         }));
@@ -153,7 +154,7 @@ class KeyPairResourceApiControllerTest extends RestControllerTestBase {
 
         verify(keyPairService).query(argThat(q -> {
             var criterion = q.getFilterExpression().get(0);
-            return criterion.getOperandLeft().equals("participantId") &&
+            return criterion.getOperandLeft().equals("participantContextId") &&
                     criterion.getOperator().equals("=") &&
                     criterion.getOperandRight().equals(PARTICIPANT_ID);
         }));
@@ -352,9 +353,9 @@ class KeyPairResourceApiControllerTest extends RestControllerTestBase {
     }
 
     private KeyPairResource.Builder createKeyPair() {
-        return KeyPairResource.Builder.newInstance()
+        return KeyPairResource.Builder.newTokenSigning()
                 .id("test-keypair")
-                .participantId(PARTICIPANT_ID)
+                .participantContextId(PARTICIPANT_ID)
                 .isDefaultPair(true)
                 .privateKeyAlias("test-alias")
                 .useDuration(Duration.ofDays(365).toMillis());
@@ -363,7 +364,7 @@ class KeyPairResourceApiControllerTest extends RestControllerTestBase {
     private RequestSpecification baseRequest() {
         return given()
                 .contentType("application/json")
-                .baseUri("http://localhost:" + port + Versions.UNSTABLE + "/participants/%s/keypairs".formatted(PARTICIPANT_ID_ENCODED))
+                .baseUri("http://localhost:" + port + Versions.UNSTABLE + "/participants/%s/keypairs".formatted(PARTICIPANT_ID))
                 .when();
     }
 }

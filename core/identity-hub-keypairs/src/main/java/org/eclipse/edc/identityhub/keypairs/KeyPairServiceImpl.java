@@ -14,18 +14,19 @@
 
 package org.eclipse.edc.identityhub.keypairs;
 
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.instrumentation.annotations.WithSpan;
 import org.eclipse.edc.identityhub.spi.keypair.KeyPairService;
 import org.eclipse.edc.identityhub.spi.keypair.events.KeyPairObservable;
 import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairResource;
 import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairState;
-import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextCreated;
+import org.eclipse.edc.identityhub.spi.keypair.store.KeyPairResourceStore;
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextDeleted;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityHubParticipantContext;
 import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyDescriptor;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContext;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContextState;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantResource;
-import org.eclipse.edc.identityhub.spi.store.KeyPairResourceStore;
-import org.eclipse.edc.identityhub.spi.store.ParticipantContextStore;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyPairUsage;
+import org.eclipse.edc.participantcontext.spi.store.ParticipantContextStore;
+import org.eclipse.edc.participantcontext.spi.types.ParticipantContextState;
 import org.eclipse.edc.security.token.jwt.CryptoConverter;
 import org.eclipse.edc.spi.event.Event;
 import org.eclipse.edc.spi.event.EventEnvelope;
@@ -50,8 +51,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-import static org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContextState.ACTIVATED;
-import static org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContextState.CREATED;
+import static org.eclipse.edc.participantcontext.spi.types.ParticipantContextState.ACTIVATED;
+import static org.eclipse.edc.participantcontext.spi.types.ParticipantContextState.CREATED;
+import static org.eclipse.edc.participantcontext.spi.types.ParticipantResource.queryByParticipantContextId;
+import static org.eclipse.edc.spi.result.ServiceResult.success;
 
 public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
     private final KeyPairResourceStore keyPairResourceStore;
@@ -71,17 +74,18 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
     }
 
     @Override
-    public ServiceResult<Void> addKeyPair(String participantId, KeyDescriptor keyDescriptor, boolean makeDefault) {
+    @WithSpan(value = "keypairs.add", kind = SpanKind.INTERNAL)
+    public ServiceResult<Void> addKeyPair(String participantContextId, KeyDescriptor keyDescriptor, boolean makeDefault) {
 
         return transactionContext.execute(() -> {
 
-            var result = checkParticipantState(participantId, ACTIVATED, CREATED);
+            var result = checkParticipantState(participantContextId, ACTIVATED, CREATED);
 
             if (result.failed()) {
                 return result.mapEmpty();
             }
 
-            var key = generateOrGetKey(keyDescriptor);
+            var key = generateOrGetKey(participantContextId, keyDescriptor);
             if (key.failed()) {
                 return ServiceResult.badRequest(key.getFailureDetail());
             }
@@ -89,7 +93,7 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
             // check if the new key is not active, and no other active key exists
             if (!keyDescriptor.isActive()) {
 
-                var hasActiveKeys = keyPairResourceStore.query(ParticipantResource.queryByParticipantId(participantId).build())
+                var hasActiveKeys = keyPairResourceStore.query(queryByParticipantContextId(participantContextId).build())
                         .orElse(failure -> Collections.emptySet())
                         .stream().filter(kpr -> kpr.getState() == KeyPairState.ACTIVATED.code())
                         .findAny()
@@ -101,6 +105,7 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
             }
 
             var newResource = KeyPairResource.Builder.newInstance()
+                    .usage(keyDescriptor.getUsage())
                     .id(keyDescriptor.getResourceId())
                     .keyId(keyDescriptor.getKeyId())
                     .state(keyDescriptor.isActive() ? KeyPairState.ACTIVATED : KeyPairState.CREATED)
@@ -108,7 +113,7 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
                     .privateKeyAlias(keyDescriptor.getPrivateKeyAlias())
                     .serializedPublicKey(key.getContent())
                     .timestamp(Instant.now().toEpochMilli())
-                    .participantId(participantId)
+                    .participantContextId(participantContextId)
                     .keyContext(keyDescriptor.getType())
                     .build();
 
@@ -118,7 +123,7 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
                         if (keyDescriptor.isActive()) {
                             return activateKeyPair(newResource);
                         }
-                        return ServiceResult.success();
+                        return success();
                     });
         });
     }
@@ -131,18 +136,18 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
                 return ServiceResult.notFound("A KeyPairResource with ID '%s' does not exist.".formatted(oldId));
             }
 
-            var participantId = oldKey.getParticipantId();
+            var participantContextId = oldKey.getParticipantContextId();
             boolean wasDefault = oldKey.isDefaultPair();
 
             // deactivate the old key
             var oldAlias = oldKey.getPrivateKeyAlias();
-            vault.deleteSecret(oldAlias);
+            vault.deleteSecret(oldKey.getParticipantContextId(), oldAlias);
             oldKey.rotate(duration);
             var updateResult = ServiceResult.from(keyPairResourceStore.update(oldKey))
                     .onSuccess(v -> observable.invokeForEach(l -> l.rotated(oldKey, newKeyDesc)));
 
             if (newKeyDesc != null) {
-                return updateResult.compose(v -> addKeyPair(participantId, newKeyDesc, wasDefault));
+                return updateResult.compose(v -> addKeyPair(participantContextId, newKeyDesc, wasDefault));
             }
             monitor.warning("Rotating keys without a successor key may leave the participant without an active keypair.");
             return updateResult;
@@ -157,18 +162,18 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
                 return ServiceResult.notFound("A KeyPairResource with ID '%s' does not exist.".formatted(id));
             }
 
-            var participantId = oldKey.getParticipantId();
+            var participantContextId = oldKey.getParticipantContextId();
             boolean wasDefault = oldKey.isDefaultPair();
 
             // deactivate the old key
             var oldAlias = oldKey.getPrivateKeyAlias();
-            vault.deleteSecret(oldAlias);
+            vault.deleteSecret(oldKey.getParticipantContextId(), oldAlias);
             oldKey.revoke();
             var updateResult = ServiceResult.from(keyPairResourceStore.update(oldKey))
                     .onSuccess(v -> observable.invokeForEach(l -> l.revoked(oldKey, newKeyDesc)));
 
             if (newKeyDesc != null) {
-                return updateResult.compose(v -> addKeyPair(participantId, newKeyDesc, wasDefault));
+                return updateResult.compose(v -> addKeyPair(participantContextId, newKeyDesc, wasDefault));
             }
             monitor.warning("Revoking keys without a successor key may leave the participant without an active keypair.");
             return updateResult;
@@ -193,6 +198,39 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
     }
 
     @Override
+    public ServiceResult<KeyPairResource> getActiveKeyPairForUsage(String participantContextId, KeyPairUsage usage) {
+        return transactionContext.execute(() -> {
+            var query = queryByParticipantContextId(participantContextId)
+                    .filter(new Criterion("state", "=", KeyPairState.ACTIVATED.code()))
+                    .build();
+
+
+            var keyPairResult = keyPairResourceStore.query(query);
+            if (keyPairResult.failed()) {
+                return ServiceResult.unexpected("Error obtaining private key for participant '%s': %s".formatted(participantContextId, keyPairResult.getFailureDetail()));
+            }
+
+
+            var keyPairs = keyPairResult.getContent().stream().filter(kp -> kp.getUsage().contains(usage)).toList();
+            // check if there is a default key pair
+            ServiceResult<KeyPairResource> selectedKeyPairResult;
+            if (keyPairs.size() > 1) {
+                selectedKeyPairResult = keyPairs.stream()
+                        .filter(KeyPairResource::isDefaultPair)
+                        .findAny()
+                        .map(ServiceResult::success) // find the default key
+                        .orElse(ServiceResult.badRequest("Multiple key-pairs found for signing credentials, but none was marked as 'default'"));
+            } else { //skip check for
+                selectedKeyPairResult = keyPairs.stream().findFirst()
+                        .map(ServiceResult::success)
+                        .orElse(ServiceResult.notFound("No active key pair found for participant '%s' with usage '%s'".formatted(participantContextId, usage.name())));
+            }
+
+            return selectedKeyPairResult;
+        });
+    }
+
+    @Override
     public <E extends Event> void on(EventEnvelope<E> eventEnvelope) {
         var payload = eventEnvelope.getPayload();
         if (payload instanceof ParticipantContextDeleted deleted) {
@@ -203,24 +241,24 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
     }
 
     /**
-     * checks if the participant exists, and that its {@link ParticipantContext#state} flag matches either of the given states
+     * checks if the participant exists, and that its {@link IdentityHubParticipantContext#getState()} flag matches either of the given states
      *
-     * @param participantId the ParticipantContext ID of the participant context
-     * @param allowedStates a (possible empty) list of allowed states a participant may be in for a particular operation.
+     * @param participantContextId the ParticipantContext ID of the participant context
+     * @param allowedStates        a (possible empty) list of allowed states a participant may be in for a particular operation.
      * @return {@link ServiceResult#success()} if the participant context exists, and is in one of the allowed states, a failure otherwise.
      */
-    private ServiceResult<Void> checkParticipantState(String participantId, ParticipantContextState... allowedStates) {
-        var result = ServiceResult.from(participantContextService.query(ParticipantContext.queryByParticipantId(participantId).build()))
+    private ServiceResult<Void> checkParticipantState(String participantContextId, ParticipantContextState... allowedStates) {
+        var result = ServiceResult.from(participantContextService.query(queryByParticipantContextId(participantContextId).build()))
                 .compose(list -> list.stream().findFirst()
                         .map(pc -> {
                             var state = pc.getStateAsEnum();
                             if (!Arrays.asList(allowedStates).contains(state)) {
                                 return ServiceResult.badRequest("To add a key pair, the ParticipantContext with ID '%s' must be in state %s or %s but was %s."
-                                        .formatted(participantId, ACTIVATED, CREATED, state));
+                                        .formatted(participantContextId, ACTIVATED, CREATED, state));
                             }
-                            return ServiceResult.success();
+                            return success();
                         })
-                        .orElse(ServiceResult.notFound("No ParticipantContext with ID '%s' was found.".formatted(participantId))));
+                        .orElse(ServiceResult.notFound("No ParticipantContext with ID '%s' was found.".formatted(participantContextId))));
         return result.mapEmpty();
     }
 
@@ -235,14 +273,9 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
                 .onSuccess(u -> observable.invokeForEach(l -> l.activated(existingKeyPair, existingKeyPair.getKeyContext()))));
     }
 
-    private void created(ParticipantContextCreated event) {
-        addKeyPair(event.getParticipantId(), event.getManifest().getKey(), true)
-                .onFailure(f -> monitor.warning("Adding the key pair to a new ParticipantContext failed: %s".formatted(f.getFailureDetail())));
-    }
-
     private void deleted(ParticipantContextDeleted event) {
         //hard-delete all keypairs that are associated with the deleted participant
-        var query = ParticipantResource.queryByParticipantId(event.getParticipantId()).build();
+        var query = queryByParticipantContextId(event.getParticipantContextId()).build();
         transactionContext.execute(() -> {
             keyPairResourceStore.query(query)
                     .compose(list -> {
@@ -267,7 +300,7 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
         return keyPairResourceStore.query(q).map(list -> list.stream().findFirst().orElse(null)).orElse(f -> null);
     }
 
-    private Result<String> generateOrGetKey(KeyDescriptor keyDescriptor) {
+    private Result<String> generateOrGetKey(String participantContextId, KeyDescriptor keyDescriptor) {
         String publicKeySerialized;
         if (keyDescriptor.getKeyGeneratorParams() != null) {
             var keyPair = KeyPairGenerator.generateKeyPair(keyDescriptor.getKeyGeneratorParams());
@@ -276,7 +309,7 @@ public class KeyPairServiceImpl implements KeyPairService, EventSubscriber {
             }
             var privateJwk = CryptoConverter.createJwk(keyPair.getContent(), keyDescriptor.getKeyId());
             publicKeySerialized = privateJwk.toPublicJWK().toJSONString();
-            vault.storeSecret(keyDescriptor.getPrivateKeyAlias(), privateJwk.toJSONString());
+            vault.storeSecret(participantContextId, keyDescriptor.getPrivateKeyAlias(), privateJwk.toJSONString());
         } else {
             // either take the public key from the JWK structure or the PEM field
             publicKeySerialized = Optional.ofNullable(keyDescriptor.getPublicKeyJwk())

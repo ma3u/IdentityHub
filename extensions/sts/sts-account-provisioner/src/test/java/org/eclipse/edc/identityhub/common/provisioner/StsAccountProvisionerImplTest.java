@@ -14,16 +14,15 @@
 
 package org.eclipse.edc.identityhub.common.provisioner;
 
-import org.eclipse.edc.iam.identitytrust.sts.spi.model.StsAccount;
-import org.eclipse.edc.identithub.spi.did.DidDocumentService;
+import org.eclipse.edc.iam.decentralizedclaims.sts.spi.model.StsAccount;
+import org.eclipse.edc.iam.decentralizedclaims.sts.spi.service.StsAccountService;
+import org.eclipse.edc.iam.decentralizedclaims.sts.spi.service.StsClientSecretGenerator;
+import org.eclipse.edc.identityhub.spi.did.DidDocumentService;
 import org.eclipse.edc.identityhub.spi.keypair.KeyPairService;
-import org.eclipse.edc.identityhub.spi.keypair.events.KeyPairRevoked;
-import org.eclipse.edc.identityhub.spi.keypair.events.KeyPairRotated;
-import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairResource;
 import org.eclipse.edc.identityhub.spi.participantcontext.StsAccountProvisioner;
-import org.eclipse.edc.identityhub.spi.participantcontext.StsAccountService;
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextDeleted;
 import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyDescriptor;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyPairUsage;
 import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantManifest;
 import org.eclipse.edc.spi.event.Event;
 import org.eclipse.edc.spi.event.EventEnvelope;
@@ -31,9 +30,11 @@ import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.result.Result;
 import org.eclipse.edc.spi.result.ServiceResult;
 import org.eclipse.edc.spi.security.Vault;
+import org.eclipse.edc.spi.telemetry.Telemetry;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.eclipse.edc.junit.assertions.AbstractResultAssert.assertThat;
@@ -59,17 +60,17 @@ class StsAccountProvisionerImplTest {
     private final Monitor monitor = mock();
     private final StsClientSecretGenerator stsClientSecretGenerator = parameters -> UUID.randomUUID().toString();
     private final StsAccountService accountServiceMock = mock();
-    private final StsAccountProvisionerImpl accountProvisioner = new StsAccountProvisionerImpl(monitor, vault, stsClientSecretGenerator, accountServiceMock);
+    private final StsAccountProvisionerImpl accountProvisioner = new StsAccountProvisionerImpl(monitor, vault, stsClientSecretGenerator, accountServiceMock, new Telemetry());
 
     @Test
     void create() {
         when(accountServiceMock.createAccount(any(), anyString())).thenReturn(ServiceResult.success());
-        when(vault.storeSecret(anyString(), anyString())).thenReturn(Result.success());
+        when(vault.storeSecret(anyString(), anyString(), anyString())).thenReturn(Result.success());
 
         assertThat(accountProvisioner.create(createManifest().build())).isSucceeded();
 
         verify(accountServiceMock).createAccount(any(), anyString());
-        verify(vault).storeSecret(anyString(), argThat(secret -> {
+        verify(vault).storeSecret(anyString(), anyString(), argThat(secret -> {
             UUID.fromString(secret);
             return true;
         }));
@@ -79,14 +80,14 @@ class StsAccountProvisionerImplTest {
     @Test
     void create_withCustomSecretAlias() {
         when(accountServiceMock.createAccount(any(), anyString())).thenReturn(ServiceResult.success());
-        when(vault.storeSecret(anyString(), anyString())).thenReturn(Result.success());
+        when(vault.storeSecret(anyString(), anyString(), anyString())).thenReturn(Result.success());
 
         assertThat(accountProvisioner.create(createManifest()
                 .property(StsAccountProvisioner.CLIENT_SECRET_PROPERTY, "test-alias")
                 .build())).isSucceeded();
 
         verify(accountServiceMock).createAccount(any(), anyString());
-        verify(vault).storeSecret(eq("test-alias"), anyString());
+        verify(vault).storeSecret(anyString(), eq("test-alias"), anyString());
         verifyNoInteractions(keyPairService, didDocumentService);
         verifyNoMoreInteractions(vault);
     }
@@ -104,41 +105,10 @@ class StsAccountProvisionerImplTest {
     }
 
     @Test
-    void onKeyRevoked_shouldUpdate() {
-        when(accountServiceMock.findById(PARTICIPANT_CONTEXT_ID)).thenReturn(ServiceResult.success(createStsClient().build()));
-        when(accountServiceMock.updateAccount(any())).thenAnswer(a -> ServiceResult.success(a.getArguments()[0]));
-        accountProvisioner.on(event(KeyPairRevoked.Builder.newInstance()
-                .participantId(PARTICIPANT_CONTEXT_ID)
-                .keyPairResource(KeyPairResource.Builder.newInstance().id(UUID.randomUUID().toString()).build())
-                .keyId(KEY_ID)
-                .build()));
-
-        verify(accountServiceMock).findById(PARTICIPANT_CONTEXT_ID);
-        verify(accountServiceMock).updateAccount(any());
-        verifyNoMoreInteractions(accountServiceMock, didDocumentService, keyPairService);
-    }
-
-    @Test
-    void onKeyRotated_withNewKey_shouldUpdate() {
-        when(accountServiceMock.findById(PARTICIPANT_CONTEXT_ID)).thenReturn(ServiceResult.success(createStsClient().build()));
-        when(accountServiceMock.updateAccount(any())).thenAnswer(a -> ServiceResult.success(a.getArguments()[0]));
-
-        accountProvisioner.on(event(KeyPairRotated.Builder.newInstance()
-                .participantId(PARTICIPANT_CONTEXT_ID)
-                .keyPairResource(KeyPairResource.Builder.newInstance().id(UUID.randomUUID().toString()).build())
-                .keyId(KEY_ID)
-                .build()));
-
-        verify(accountServiceMock).findById(PARTICIPANT_CONTEXT_ID);
-        verify(accountServiceMock).updateAccount(any());
-        verifyNoMoreInteractions(accountServiceMock, didDocumentService, keyPairService);
-    }
-
-    @Test
     void onParticipantDeleted_shouldDelete() {
         when(accountServiceMock.deleteAccount(PARTICIPANT_CONTEXT_ID)).thenReturn(ServiceResult.success());
         accountProvisioner.on(event(ParticipantContextDeleted.Builder.newInstance()
-                .participantId(PARTICIPANT_CONTEXT_ID)
+                .participantContextId(PARTICIPANT_CONTEXT_ID)
                 .build()));
 
         verify(accountServiceMock).deleteAccount(PARTICIPANT_CONTEXT_ID);
@@ -158,17 +128,16 @@ class StsAccountProvisionerImplTest {
                 .name("test-name")
                 .did("did:web:" + PARTICIPANT_CONTEXT_ID)
                 .secretAlias("test-secret")
-                .publicKeyReference("public-key-ref")
-                .privateKeyAlias("private-key-alias")
                 .clientId("client-id");
     }
 
     private ParticipantManifest.Builder createManifest() {
         return ParticipantManifest.Builder.newInstance()
-                .participantId(PARTICIPANT_CONTEXT_ID)
+                .participantContextId(PARTICIPANT_CONTEXT_ID)
                 .active(true)
                 .did(PARTICIPANT_DID)
                 .key(KeyDescriptor.Builder.newInstance()
+                        .usage(Set.of(KeyPairUsage.PRESENTATION_SIGNING))
                         .privateKeyAlias(KEY_ID + "-alias")
                         .keyGeneratorParams(Map.of("algorithm", "EdDSA", "curve", "Ed25519"))
                         .keyId(KEY_ID)

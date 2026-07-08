@@ -10,7 +10,7 @@
   single individual within that company / participant. **Individual users don't exist as first-level concept in
   IdentityHub!**
 - _Participant context_: this is the unit of management, that owns all resources. Its identifier must be equal to
-  the `participantId` that is defined
+  the `participantContextId` that is defined
   in [DSP](https://github.com/International-Data-Spaces-Association/ids-specification). For the purposes of Identity
   API operations, IdentityHub assumes the ID of the `ParticipantContext` to be equal to the ID of
   the `ServicePrincipal`.
@@ -123,7 +123,7 @@ Unfortunately it is not possible to derive that information from request context
 certain amount of guess work to determine which part of the request path is the resource ID, take this path for example:
 
 ```
-/v1/participants/<participantId>/keypairs/<keypairId>
+/v1/participants/<participantContextId>/keypairs/<keypairId>
 ```
 
 While it would be _theoretically_ possible to employ a string parsing method, where we interpret the third path
@@ -141,14 +141,14 @@ the `AuthorizationService` in the controller method, for example:
 @Override
 public KeyPairResource findById(@PathParam("keyPairId") String id, @Context SecurityContext securityContext) {
 
-    authorizationService.isAuthorized(securityContext, id, KeyPairResource.class)
+    authorizationService.authorize(securityContext, id, KeyPairResource.class)
             .orElseThrow(exceptionMapper(KeyPairResource.class, id));
 
     //  DB operation
 }
 ```
 
-Here, the `AuthorizationService` is consulted to determine whether `participantId` is permitted to access
+Here, the `AuthorizationService` is consulted to determine whether `participantContextId` is permitted to access
 a `KeyPairResource` with `id`.
 
 > There is one exception to this, which is authorizing [built-in roles](#51-built-in-roles).
@@ -173,7 +173,7 @@ public class DidManagementApiExtension implements ServiceExtension {
 
     @Override
     public void initialize(ServiceExtensionContext context) {
-        authorizationService.addLoookupFunction(DidResource.class, did -> didDocumentService.findById(did));
+        authorizationService.addLookupFunction(DidResource.class, (owner, id) -> didDocumentService.findById(id));
         // other initialization
     }
 }
@@ -186,22 +186,31 @@ the `ServicePrincipal` who made the request (see [3. Authentication](#3-authenti
 
 ```java
 public class AuthorizationServiceImpl implements AuthorizationService {
-    private final Map<Class<?>, Function<String, ParticipantResource>> resourceLookupFunctions = new HashMap<>();
+    private final Map<Class<?>, BiFunction<String, String, ParticipantResource>> resourceLookupFunctions = new HashMap<>();
 
     @Override
-    public ServiceResult<Void> isAuthorized(Principal principal, String resourceId, Class<?> resourceClass) {
+    public ServiceResult<Void> authorize(SecurityContext securityContext, String resourceOwnerId, String resourceId, Class<? extends ParticipantResource> resourceClass) {
 
         var function = resourceLookupFunctions.get(resourceClass);
         if (function == null) {
             return ServiceResult.unauthorized(/* error message */);
         }
 
-        var isAuthorized = ofNullable(function.apply(resourceId))
-                .map(pr -> Objects.equals(pr.getParticipantId(), principal.getName()))
-                .orElse(false);
+        var resource = function.apply(resourceOwnerId, resourceId);
+        if (resource == null) {
+            return ServiceResult.notFound(/* error message */);
+        }
 
-        return isAuthorized ? ServiceResult.success() : ServiceResult.unauthorized(/* error message */);
+        if (securityContext.isUserInRole(ServicePrincipal.ROLE_ADMIN)) {
+            return ServiceResult.success();
+        }
 
+        var securityPrincipalName = securityContext.getUserPrincipal().getName();
+        if (!Objects.equals(securityPrincipalName, resourceOwnerId) || !Objects.equals(resource.getParticipantContextId(), resourceOwnerId)) {
+            return ServiceResult.unauthorized(/* error message */);
+        }
+
+        return ServiceResult.success();
     }
 }
 ```

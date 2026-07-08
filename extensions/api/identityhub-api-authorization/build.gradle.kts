@@ -20,11 +20,8 @@ plugins {
 dependencies {
     api(libs.edc.spi.core)
     api(project(":spi:identity-hub-spi"))
-    api(project(":spi:did-spi"))
 
-    implementation(libs.edc.spi.web)
-    implementation(libs.edc.lib.jerseyproviders)
-    implementation(libs.jakarta.rsApi)
+    implementation(libs.edc.lib.core)
 
     testImplementation(libs.edc.junit)
     testRuntimeOnly(libs.jersey.common) // needs the RuntimeDelegate

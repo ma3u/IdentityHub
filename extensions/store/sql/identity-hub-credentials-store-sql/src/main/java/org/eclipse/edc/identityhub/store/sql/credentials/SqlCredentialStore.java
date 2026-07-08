@@ -18,9 +18,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.eclipse.edc.iam.verifiablecredentials.spi.model.CredentialFormat;
 import org.eclipse.edc.iam.verifiablecredentials.spi.model.VerifiableCredential;
 import org.eclipse.edc.iam.verifiablecredentials.spi.model.VerifiableCredentialContainer;
-import org.eclipse.edc.identityhub.spi.store.CredentialStore;
+import org.eclipse.edc.identityhub.spi.verifiablecredentials.model.CredentialUsage;
 import org.eclipse.edc.identityhub.spi.verifiablecredentials.model.VcStatus;
 import org.eclipse.edc.identityhub.spi.verifiablecredentials.model.VerifiableCredentialResource;
+import org.eclipse.edc.identityhub.spi.verifiablecredentials.store.CredentialStore;
 import org.eclipse.edc.policy.model.Policy;
 import org.eclipse.edc.spi.persistence.EdcPersistenceException;
 import org.eclipse.edc.spi.query.QuerySpec;
@@ -36,6 +37,7 @@ import java.sql.SQLException;
 import java.util.Collection;
 import java.util.Objects;
 
+import static java.util.Optional.ofNullable;
 import static org.eclipse.edc.spi.result.StoreResult.alreadyExists;
 import static org.eclipse.edc.spi.result.StoreResult.success;
 
@@ -68,12 +70,14 @@ public class SqlCredentialStore extends AbstractSqlStore implements CredentialSt
                         credentialResource.getIssuerId(),
                         credentialResource.getHolderId(),
                         credentialResource.getState(),
+                        toJson(credentialResource.getMetadata()),
                         toJson(credentialResource.getIssuancePolicy()),
                         toJson(credentialResource.getReissuancePolicy()),
                         credentialResource.getVerifiableCredential().format().ordinal(),
                         credentialResource.getVerifiableCredential().rawVc(),
                         toJson(credentialResource.getVerifiableCredential().credential()),
-                        credentialResource.getParticipantId());
+                        credentialResource.getParticipantContextId(),
+                        credentialResource.getUsage().toString());
                 return success();
 
             } catch (SQLException e) {
@@ -109,12 +113,14 @@ public class SqlCredentialStore extends AbstractSqlStore implements CredentialSt
                             credentialResource.getIssuerId(),
                             credentialResource.getHolderId(),
                             credentialResource.getState(),
+                            toJson(credentialResource.getMetadata()),
                             toJson(credentialResource.getIssuancePolicy()),
                             toJson(credentialResource.getReissuancePolicy()),
                             credentialResource.getVerifiableCredential().format().ordinal(),
                             credentialResource.getVerifiableCredential().rawVc(),
                             toJson(credentialResource.getVerifiableCredential().credential()),
-                            credentialResource.getParticipantId(),
+                            credentialResource.getParticipantContextId(),
+                            credentialResource.getUsage().toString(),
                             id);
                     return StoreResult.success();
                 }
@@ -142,6 +148,20 @@ public class SqlCredentialStore extends AbstractSqlStore implements CredentialSt
         });
     }
 
+    @Override
+    public StoreResult<VerifiableCredentialResource> findById(String credentialId) {
+        Objects.requireNonNull(credentialId);
+        return transactionContext.execute(() -> {
+            try (var connection = getConnection()) {
+                return ofNullable(findByIdInternal(connection, credentialId))
+                        .map(StoreResult::success)
+                        .orElseGet(() -> StoreResult.notFound(notFoundErrorMessage(credentialId)));
+            } catch (SQLException e) {
+                throw new EdcPersistenceException(e);
+            }
+        });
+    }
+
     private VerifiableCredentialResource findByIdInternal(Connection connection, String id) {
         return transactionContext.execute(() -> {
             var stmt = statements.getFindByIdTemplate();
@@ -158,15 +178,18 @@ public class SqlCredentialStore extends AbstractSqlStore implements CredentialSt
         var vcc = new VerifiableCredentialContainer(rawVc, format, vcJson);
 
         return VerifiableCredentialResource.Builder.newInstance()
+                .usage(CredentialUsage.valueOf(resultSet.getString(statements.getUsageColumn())))
                 .id(resultSet.getString(statements.getIdColumn()))
                 .timestamp(resultSet.getLong(statements.getCreateTimestampColumn()))
+                .createdAt(resultSet.getLong(statements.getCreateTimestampColumn()))
                 .issuerId(resultSet.getString(statements.getIssuerIdColumn()))
                 .holderId(resultSet.getString(statements.getHolderIdColumn()))
                 .state(VcStatus.from(resultSet.getInt(statements.getVcStateColumn())))
+                .metadata(fromJson(resultSet.getString(statements.getMetadataColumn()), getTypeRef()))
                 .issuancePolicy(fromJson(resultSet.getString(statements.getIssuancePolicyColumn()), Policy.class))
                 .reissuancePolicy(fromJson(resultSet.getString(statements.getReissuancePolicyColumn()), Policy.class))
                 .credential(vcc)
-                .participantId(resultSet.getString(statements.getParticipantIdColumn()))
+                .participantContextId(resultSet.getString(statements.getParticipantContextIdColumn()))
                 .build();
     }
 }

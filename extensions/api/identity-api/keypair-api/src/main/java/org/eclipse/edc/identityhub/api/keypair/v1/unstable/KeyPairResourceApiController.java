@@ -24,18 +24,15 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.SecurityContext;
+import org.eclipse.edc.api.auth.spi.AuthorizationService;
+import org.eclipse.edc.api.auth.spi.RequiredScope;
 import org.eclipse.edc.identityhub.api.Versions;
-import org.eclipse.edc.identityhub.api.v1.validation.KeyDescriptorValidator;
-import org.eclipse.edc.identityhub.spi.AuthorizationService;
+import org.eclipse.edc.identityhub.api.keypair.validation.KeyDescriptorValidator;
 import org.eclipse.edc.identityhub.spi.keypair.KeyPairService;
 import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairResource;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityHubParticipantContext;
 import org.eclipse.edc.identityhub.spi.participantcontext.model.KeyDescriptor;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContext;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantResource;
 import org.eclipse.edc.spi.EdcException;
-import org.eclipse.edc.spi.query.Criterion;
-import org.eclipse.edc.spi.query.QuerySpec;
-import org.eclipse.edc.web.spi.exception.InvalidRequestException;
 import org.eclipse.edc.web.spi.exception.ObjectNotFoundException;
 import org.eclipse.edc.web.spi.exception.ValidationFailureException;
 import org.jetbrains.annotations.Nullable;
@@ -43,12 +40,12 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Collection;
 
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
-import static org.eclipse.edc.identityhub.spi.AuthorizationResultHandler.exceptionMapper;
-import static org.eclipse.edc.identityhub.spi.participantcontext.ParticipantContextId.onEncoded;
+import static org.eclipse.edc.identityhub.spi.authorization.AuthorizationResultHandler.exceptionMapper;
+import static org.eclipse.edc.participantcontext.spi.types.ParticipantResource.queryByParticipantContextId;
 
 @Consumes(APPLICATION_JSON)
 @Produces(APPLICATION_JSON)
-@Path(Versions.UNSTABLE + "/participants/{participantId}/keypairs")
+@Path(Versions.UNSTABLE + "/participants/{participantContextId}/keypairs")
 public class KeyPairResourceApiController implements KeyPairResourceApi {
 
     private final AuthorizationService authorizationService;
@@ -63,12 +60,13 @@ public class KeyPairResourceApiController implements KeyPairResourceApi {
 
     @GET
     @Path("/{keyPairId}")
+    @RequiredScope("identity-api:keypairs:read")
     @Override
-    public KeyPairResource getKeyPair(@PathParam("keyPairId") String id, @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, id, KeyPairResource.class).orElseThrow(exceptionMapper(KeyPairResource.class, id));
+    public KeyPairResource getKeyPair(@PathParam("participantContextId") String participantContextId, @PathParam("keyPairId") String id, @Context SecurityContext securityContext) {
+        authorizationService.authorize(securityContext, participantContextId, id, KeyPairResource.class).orElseThrow(exceptionMapper(KeyPairResource.class, id));
 
-        var query = QuerySpec.Builder.newInstance().filter(new Criterion("id", "=", id)).build();
-        var result = keyPairService.query(query).orElseThrow(exceptionMapper(KeyPairResource.class, id));
+        var result = keyPairService.query(KeyPairResource.queryById(id).build())
+                .orElseThrow(exceptionMapper(KeyPairResource.class, id));
         if (result.isEmpty()) {
             throw new ObjectNotFoundException(KeyPairResource.class, id);
         }
@@ -79,52 +77,57 @@ public class KeyPairResourceApiController implements KeyPairResourceApi {
     }
 
     @GET
+    @RequiredScope("identity-api:keypairs:read")
     @Override
-    public Collection<KeyPairResource> queryKeyPairByParticipantId(@PathParam("participantId") String participantId, @Context SecurityContext securityContext) {
-        return onEncoded(participantId).map(decoded -> {
-            var query = ParticipantResource.queryByParticipantId(decoded).build();
-            return keyPairService.query(query).orElseThrow(exceptionMapper(KeyPairResource.class, decoded)).stream().filter(kpr -> authorizationService.isAuthorized(securityContext, kpr.getId(), KeyPairResource.class).succeeded()).toList();
-        }).orElseThrow(InvalidRequestException::new);
+    public Collection<KeyPairResource> queryKeyPairByParticipantContextId(@PathParam("participantContextId") String participantContextId, @Context SecurityContext securityContext) {
+
+        var query = queryByParticipantContextId(participantContextId).build();
+        return keyPairService.query(query).orElseThrow(exceptionMapper(KeyPairResource.class, participantContextId)).stream()
+                .filter(kpr -> authorizationService.authorize(securityContext, participantContextId, kpr.getId(), KeyPairResource.class).succeeded()).toList();
     }
 
     @PUT
+    @RequiredScope("identity-api:keypairs:write")
     @Override
-    public void addKeyPair(@PathParam("participantId") String participantId, KeyDescriptor keyDescriptor, @QueryParam("makeDefault") boolean makeDefault, @Context SecurityContext securityContext) {
+    public void addKeyPair(@PathParam("participantContextId") String participantContextId, KeyDescriptor keyDescriptor, @QueryParam("makeDefault") boolean makeDefault, @Context SecurityContext securityContext) {
         keyDescriptorValidator.validate(keyDescriptor).orElseThrow(ValidationFailureException::new);
-        onEncoded(participantId)
-                .onSuccess(decoded ->
-                        authorizationService.isAuthorized(securityContext, decoded, ParticipantContext.class)
-                                .compose(u -> keyPairService.addKeyPair(decoded, keyDescriptor, makeDefault))
-                                .orElseThrow(exceptionMapper(KeyPairResource.class)))
-                .orElseThrow(InvalidRequestException::new);
+
+        authorizationService.authorize(securityContext, participantContextId, participantContextId, IdentityHubParticipantContext.class)
+                .compose(u -> keyPairService.addKeyPair(participantContextId, keyDescriptor, makeDefault))
+                .orElseThrow(exceptionMapper(KeyPairResource.class));
     }
 
     @POST
     @Path("/{keyPairId}/activate")
+    @RequiredScope("identity-api:keypairs:write")
     @Override
-    public void activateKeyPair(@PathParam("keyPairId") String keyPairResourceId, @Context SecurityContext context) {
-        authorizationService.isAuthorized(context, keyPairResourceId, KeyPairResource.class)
+    public void activateKeyPair(@PathParam("participantContextId") String participantContextId, @PathParam("keyPairId") String keyPairResourceId, @Context SecurityContext context) {
+        authorizationService.authorize(context, participantContextId, keyPairResourceId, KeyPairResource.class)
                 .compose(u -> keyPairService.activate(keyPairResourceId)).orElseThrow(exceptionMapper(KeyPairResource.class, keyPairResourceId));
 
     }
 
     @POST
     @Path("/{keyPairId}/rotate")
+    @RequiredScope("identity-api:keypairs:write")
     @Override
-    public void rotateKeyPair(@PathParam("keyPairId") String keyPairId, @Nullable KeyDescriptor newKey, @QueryParam("duration") long duration, @Context SecurityContext securityContext) {
+    public void rotateKeyPair(@PathParam("participantContextId") String participantContextId, @PathParam("keyPairId") String keyPairId, @Nullable KeyDescriptor newKey, @QueryParam("duration") long duration, @Context SecurityContext securityContext) {
         if (newKey != null) {
             keyDescriptorValidator.validate(newKey).orElseThrow(ValidationFailureException::new);
         }
-        authorizationService.isAuthorized(securityContext, keyPairId, KeyPairResource.class).compose(u -> keyPairService.rotateKeyPair(keyPairId, newKey, duration)).orElseThrow(exceptionMapper(KeyPairResource.class, keyPairId));
+        authorizationService.authorize(securityContext, participantContextId, keyPairId, KeyPairResource.class)
+                .compose(u -> keyPairService.rotateKeyPair(keyPairId, newKey, duration)).orElseThrow(exceptionMapper(KeyPairResource.class, keyPairId));
     }
 
     @POST
     @Path("/{keyPairId}/revoke")
+    @RequiredScope("identity-api:keypairs:write")
     @Override
-    public void revokeKeyPair(@PathParam("keyPairId") String id, KeyDescriptor newKey, @Context SecurityContext securityContext) {
+    public void revokeKeyPair(@PathParam("participantContextId") String participantContextId, @PathParam("keyPairId") String id, KeyDescriptor newKey, @Context SecurityContext securityContext) {
         if (newKey != null) {
             keyDescriptorValidator.validate(newKey).orElseThrow(ValidationFailureException::new);
         }
-        authorizationService.isAuthorized(securityContext, id, KeyPairResource.class).compose(u -> keyPairService.revokeKey(id, newKey)).orElseThrow(exceptionMapper(KeyPairResource.class, id));
+        authorizationService.authorize(securityContext, participantContextId, id, KeyPairResource.class)
+                .compose(u -> keyPairService.revokeKey(id, newKey)).orElseThrow(exceptionMapper(KeyPairResource.class, id));
     }
 }

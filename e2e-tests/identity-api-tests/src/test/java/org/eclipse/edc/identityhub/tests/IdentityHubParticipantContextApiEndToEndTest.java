@@ -1,0 +1,759 @@
+/*
+ *  Copyright (c) 2024 Metaform Systems, Inc.
+ *
+ *  This program and the accompanying materials are made available under the
+ *  terms of the Apache License, Version 2.0 which is available at
+ *  https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Contributors:
+ *       Metaform Systems, Inc. - initial API and implementation
+ *
+ */
+
+package org.eclipse.edc.identityhub.tests;
+
+import io.restassured.http.ContentType;
+import io.restassured.http.Header;
+import org.eclipse.edc.api.authentication.OauthServerEndToEndExtension;
+import org.eclipse.edc.iam.decentralizedclaims.sts.spi.store.StsAccountStore;
+import org.eclipse.edc.iam.did.spi.document.DidDocument;
+import org.eclipse.edc.identityhub.spi.did.DidConstants;
+import org.eclipse.edc.identityhub.spi.did.DidDocumentPublisher;
+import org.eclipse.edc.identityhub.spi.did.DidDocumentPublisherRegistry;
+import org.eclipse.edc.identityhub.spi.did.events.DidDocumentPublished;
+import org.eclipse.edc.identityhub.spi.did.model.DidResource;
+import org.eclipse.edc.identityhub.spi.did.model.DidState;
+import org.eclipse.edc.identityhub.spi.did.store.DidResourceStore;
+import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairResource;
+import org.eclipse.edc.identityhub.spi.keypair.model.KeyPairState;
+import org.eclipse.edc.identityhub.spi.keypair.store.KeyPairResourceStore;
+import org.eclipse.edc.identityhub.spi.participantcontext.IdentityHubParticipantContextService;
+import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextCreated;
+import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextUpdated;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityHubParticipantContext;
+import org.eclipse.edc.identityhub.tests.fixtures.DefaultRuntimes;
+import org.eclipse.edc.identityhub.tests.fixtures.credentialservice.IdentityHub;
+import org.eclipse.edc.junit.annotations.EndToEndTest;
+import org.eclipse.edc.junit.annotations.PostgresqlIntegrationTest;
+import org.eclipse.edc.junit.extensions.ComponentRuntimeExtension;
+import org.eclipse.edc.junit.extensions.RuntimeExtension;
+import org.eclipse.edc.participantcontext.spi.types.ParticipantContextState;
+import org.eclipse.edc.spi.EdcException;
+import org.eclipse.edc.spi.event.EventRouter;
+import org.eclipse.edc.spi.event.EventSubscriber;
+import org.eclipse.edc.spi.query.QuerySpec;
+import org.eclipse.edc.spi.result.Result;
+import org.eclipse.edc.spi.security.Vault;
+import org.eclipse.edc.sql.testfixtures.PostgresqlEndToEndExtension;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+import static io.restassured.http.ContentType.JSON;
+import static java.util.stream.IntStream.range;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.eclipse.edc.identityhub.spi.participantcontext.StsAccountProvisioner.CLIENT_SECRET_PROPERTY;
+import static org.eclipse.edc.identityhub.tests.fixtures.TestData.IH_RUNTIME_NAME;
+import static org.eclipse.edc.identityhub.tests.fixtures.TestFunctions.authorizeOauth2;
+import static org.eclipse.edc.identityhub.tests.fixtures.TestFunctions.authorizeTokenBased;
+import static org.eclipse.edc.identityhub.tests.fixtures.TestFunctions.createKeyDescriptor;
+import static org.eclipse.edc.identityhub.tests.fixtures.TestFunctions.createNewParticipant;
+import static org.eclipse.edc.identityhub.tests.fixtures.common.AbstractIdentityHub.SUPER_USER;
+import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+
+@SuppressWarnings("JUnitMalformedDeclaration")
+public class IdentityHubParticipantContextApiEndToEndTest {
+
+    abstract static class Tests {
+
+        @AfterEach
+        void tearDown(IdentityHubParticipantContextService pcService, DidResourceStore didResourceStore, KeyPairResourceStore keyPairResourceStore, StsAccountStore accountStore) {
+            // purge all users, dids, keypairs
+
+            pcService.query(QuerySpec.max()).getContent()
+                    .forEach(pc -> pcService.deleteParticipantContext(pc.getParticipantContextId()).getContent());
+
+            didResourceStore.query(QuerySpec.max()).forEach(dr -> didResourceStore.deleteById(dr.getDid()).getContent());
+
+            keyPairResourceStore.query(QuerySpec.max()).getContent()
+                    .forEach(kpr -> keyPairResourceStore.deleteById(kpr.getId()).getContent());
+
+            accountStore.findAll(QuerySpec.max())
+                    .forEach(sts -> accountStore.deleteById(sts.getId()).getContent());
+        }
+
+        @Test
+        void getUserById(IdentityHub identityHub) {
+            var apikey = authorizeUser(SUPER_USER, identityHub);
+
+            var su = identityHub.getIdentityEndpoint().baseRequest()
+                    .header(apikey)
+                    .get("/v1beta/participants/" + SUPER_USER)
+                    .then()
+                    .statusCode(200)
+                    .extract().body().as(IdentityHubParticipantContext.class);
+            assertThat(su.getParticipantContextId()).isEqualTo(SUPER_USER);
+        }
+
+        @Test
+        void getUserById_notOwner_expect403(IdentityHub identityHub) {
+            var user1 = "user1";
+            var user1Context = IdentityHubParticipantContext.Builder.newInstance()
+                    .participantContextId(user1)
+                    .did("did:web:" + user1)
+                    .apiTokenAlias(user1 + "-alias")
+                    .build();
+            identityHub.storeParticipant(user1Context);
+            var userAuth = authorizeUser(user1, identityHub);
+
+            var user2 = "user2";
+            var user2Context = IdentityHubParticipantContext.Builder.newInstance()
+                    .participantContextId(user2)
+                    .did("did:web:" + user2)
+                    .apiTokenAlias(user2 + "-alias")
+                    .build();
+            identityHub.storeParticipant(user2Context);
+
+            //user1 attempts to read user2 -> fail
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(userAuth)
+                    .contentType(ContentType.JSON)
+                    .get("/v1beta/participants/" + user2)
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(403);
+        }
+
+        @Test
+        void createNewUser_principalIsSuperuser(IdentityHub identityHub, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextCreated.class, subscriber);
+
+            var manifest = createNewParticipant().build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(anyOf(equalTo(200), equalTo(204)))
+                    .body("clientId", notNullValue())
+                    .body("apiKey", notNullValue())
+                    .body("clientSecret", notNullValue());
+
+            verify(subscriber).on(argThat(env -> ((ParticipantContextCreated) env.getPayload()).getParticipantContextId().equals(manifest.getParticipantContextId())));
+
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId())).hasSize(1);
+            assertThat(identityHub.getDidForParticipant(manifest.getParticipantContextId())).hasSize(1)
+                    .allSatisfy(dd -> assertThat(dd.getVerificationMethod()).hasSize(1));
+        }
+
+
+        @Test
+        void createNewUser_skipStsClientProvisioning(IdentityHub identityHub, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextCreated.class, subscriber);
+
+            var manifest = createNewParticipant().provisionStsAccount(false).build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(anyOf(equalTo(200), equalTo(204)))
+                    .body("clientId", nullValue())
+                    .body("apiKey", notNullValue())
+                    .body("clientSecret", nullValue());
+
+            verify(subscriber).on(argThat(env -> ((ParticipantContextCreated) env.getPayload()).getParticipantContextId().equals(manifest.getParticipantContextId())));
+
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId())).hasSize(1);
+            assertThat(identityHub.getDidForParticipant(manifest.getParticipantContextId())).hasSize(1)
+                    .allSatisfy(dd -> assertThat(dd.getVerificationMethod()).hasSize(1));
+        }
+
+
+        @Test
+        void createNewUser_whenKeyPairActive(IdentityHub identityHub, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextCreated.class, subscriber);
+
+            var participantId = UUID.randomUUID().toString();
+            var manifest = createNewParticipant()
+                    .participantContextId(participantId)
+                    .active(true)
+                    .did("did:web:" + participantId)
+                    .keys(Set.of(createKeyDescriptor().active(true).build()))
+                    .build();
+
+            router.registerSync(DidDocumentPublished.class, subscriber);
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(anyOf(equalTo(200), equalTo(204)))
+                    .body(notNullValue());
+
+            verify(subscriber)
+                    .on(argThat(env -> env.getPayload() instanceof ParticipantContextCreated created && created.getParticipantContextId().equals(manifest.getParticipantContextId())));
+            verify(subscriber)
+                    .on(argThat(evt -> evt.getPayload() instanceof DidDocumentPublished dpe && dpe.getDid().equals(manifest.getDid())));
+
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId()))
+                    .hasSize(1)
+                    .allSatisfy(kpr -> assertThat(kpr.getState()).isEqualTo(KeyPairState.ACTIVATED.code()));
+            assertThat(identityHub.getDidForParticipant(manifest.getParticipantContextId()))
+                    .hasSize(1)
+                    .allSatisfy(dd -> assertThat(dd.getVerificationMethod()).hasSize(1));
+
+        }
+
+        @Test
+        void createNewUser_withCustomSecretAlias(IdentityHub identityHub, Vault vault) {
+
+            var participantId = UUID.randomUUID().toString();
+            var manifest = createNewParticipant()
+                    .participantContextId(participantId)
+                    .active(true)
+                    .apiKeyAlias("test-apikey-alias")
+                    .did("did:web:" + participantId)
+                    .keys(Set.of(createKeyDescriptor().privateKeyAlias("test-privatekey-alias").active(true).build()))
+                    .property(CLIENT_SECRET_PROPERTY, "test-clientsecret-alias")
+                    .build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(anyOf(equalTo(200), equalTo(204)))
+                    .body(notNullValue());
+
+            assertThat(vault.resolveSecret(participantId, "test-clientsecret-alias")).isNotNull();
+            assertThat(vault.resolveSecret(participantId, "test-apikey-alias")).isNotNull();
+            assertThat(vault.resolveSecret(participantId, "test-privatekey-alias")).isNotNull();
+        }
+
+        @Test
+        void createNewUser_whenKeyPairNotActive(IdentityHub identityHub, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextCreated.class, subscriber);
+
+            var participantId = UUID.randomUUID().toString();
+            var manifest = createNewParticipant()
+                    .active(true)
+                    .participantContextId(participantId)
+                    .did("did:web:" + participantId)
+                    .keys(Set.of(createKeyDescriptor().active(false).build()))
+                    .build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(anyOf(equalTo(200), equalTo(204)))
+                    .body(notNullValue());
+
+            verify(subscriber).on(argThat(env -> ((ParticipantContextCreated) env.getPayload()).getParticipantContextId().equals(manifest.getParticipantContextId())));
+
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId())).hasSize(1)
+                    .allSatisfy(kpr -> assertThat(kpr.getState()).isEqualTo(KeyPairState.CREATED.code()));
+
+            // inactive key-pairs don't get added to the DID Document
+            assertThat(identityHub.getDidForParticipant(manifest.getParticipantContextId()))
+                    .hasSize(1)
+                    .allSatisfy(dd -> assertThat(dd.getVerificationMethod()).isEmpty());
+
+        }
+
+        @Test
+        void createNewUser_principalIsNotSuperuser_expect403(IdentityHub identityHub, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextCreated.class, subscriber);
+
+            var principal = "another-user";
+            var anotherUser = IdentityHubParticipantContext.Builder.newInstance()
+                    .participantContextId(principal)
+                    .did("did:web:" + principal)
+                    .apiTokenAlias(principal + "-alias")
+                    .build();
+            identityHub.storeParticipant(anotherUser);
+            var auth = authorizeUser(principal, identityHub);
+            var manifest = createNewParticipant().build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(auth)
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(403)
+                    .body(notNullValue());
+            verifyNoInteractions(subscriber);
+
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId())).isEmpty();
+        }
+
+        @Test
+        void createNewUser_principalIsNotAllowed(IdentityHub identityHub, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextCreated.class, subscriber);
+            var principal = "another-user";
+
+            var manifest = createNewParticipant().build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(principal, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(403)
+                    .body(notNullValue());
+            verify(subscriber).on(argThat(env -> env.getPayload() instanceof ParticipantContextCreated created && created.getParticipantContextId().equals(principal)));
+            verifyNoMoreInteractions(subscriber);
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId())).isEmpty();
+        }
+
+        @Test
+        void createNewUser_whenDidAlreadyExists_expect409(IdentityHub identityHub, DidResourceStore didResourceStore, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextCreated.class, subscriber);
+
+            var manifest = createNewParticipant().build();
+
+            didResourceStore.save(DidResource.Builder.newInstance().did(manifest.getDid()).document(DidDocument.Builder.newInstance().build()).build());
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(409);
+
+            verify(subscriber, never()).on(argThat(env -> ((ParticipantContextCreated) env.getPayload()).getParticipantContextId().equals(manifest.getParticipantContextId())));
+        }
+
+        @Test
+        void createNewUser_andNotActive_shouldNotPublishDid(IdentityHub identityHub, DidResourceStore didResourceStore, DidDocumentPublisherRegistry publisherRegistry) {
+
+            var mockedPublisher = mock(DidDocumentPublisher.class);
+            when(mockedPublisher.publish(anyString())).thenReturn(Result.success());
+            when(mockedPublisher.unpublish(anyString())).thenReturn(Result.success());
+            publisherRegistry.addPublisher(DidConstants.DID_WEB_METHOD, mockedPublisher);
+            var manifest = createNewParticipant()
+                    .active(false)
+                    .build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(anyOf(equalTo(200), equalTo(204)))
+                    .body(notNullValue());
+
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId())).hasSize(1).allMatch(KeyPairResource::isDefaultPair);
+            assertThat(identityHub.getDidForParticipant(manifest.getParticipantContextId())).hasSize(1)
+                    .allSatisfy(dd -> assertThat(dd.getVerificationMethod()).hasSize(1));
+            var storedDidResource = didResourceStore.findById(manifest.getDid());
+            assertThat(storedDidResource.getState()).withFailMessage("Expected DID resource state %s, got %s", DidState.GENERATED, storedDidResource.getStateAsEnum()).isEqualTo(DidState.GENERATED.code());
+            verify(mockedPublisher, never()).publish(manifest.getDid());
+        }
+
+        @Test
+        void createNewUser_andActive_shouldAutoPublish(IdentityHub identityHub, DidResourceStore didResourceStore) {
+
+            var manifest = createNewParticipant()
+                    .active(true)
+                    .build();
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(manifest)
+                    .post("/v1beta/participants/")
+                    .then()
+                    .log().ifError()
+                    .statusCode(anyOf(equalTo(200), equalTo(204)))
+                    .body(notNullValue());
+
+            assertThat(identityHub.getKeyPairsForParticipant(manifest.getParticipantContextId())).hasSize(1).allMatch(KeyPairResource::isDefaultPair);
+            assertThat(identityHub.getDidForParticipant(manifest.getParticipantContextId())).hasSize(1)
+                    .allSatisfy(dd -> assertThat(dd.getVerificationMethod()).hasSize(1));
+            var storedDidResource = didResourceStore.findById(manifest.getDid());
+            assertThat(storedDidResource.getState()).withFailMessage("Expected DID resource state %s, got %s", DidState.PUBLISHED, storedDidResource.getStateAsEnum()).isEqualTo(DidState.PUBLISHED.code());
+        }
+
+        @Test
+        void activateParticipant_principalIsSuperUser(IdentityHub identityHub, IdentityHubParticipantContextService participantContextService, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextUpdated.class, subscriber);
+
+            var participantId = "another-user";
+            var did = "did:web:" + participantId;
+
+            identityHub.createParticipant(participantId, List.of(), false);
+            assertThat(identityHub.getDidResourceForParticipant(did).getState()).isEqualTo(DidState.GENERATED.code());
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub)).contentType(ContentType.JSON)
+                    .post("/v1beta/participants/%s/state?isActive=true".formatted(participantId))
+                    .then()
+                    .log().ifError()
+                    .statusCode(204);
+
+            var updatedParticipant = participantContextService.getParticipantContext(participantId).orElseThrow(f -> new EdcException(f.getFailureDetail()));
+            assertThat(updatedParticipant.getState()).isEqualTo(ParticipantContextState.ACTIVATED.code());
+            assertThat(identityHub.getDidResourceForParticipant(did).getState()).isEqualTo(DidState.PUBLISHED.code());
+
+            // verify the correct event was emitted
+            verify(subscriber).on(argThat(env -> {
+                var evt = (ParticipantContextUpdated) env.getPayload();
+                return evt.getParticipantContextId().equals(participantId) && evt.getNewState() == ParticipantContextState.ACTIVATED;
+            }));
+        }
+
+        @Test
+        void deactivateParticipant_shouldUnpublishDid(IdentityHub identityHub, IdentityHubParticipantContextService participantContextService, EventRouter router) {
+            var subscriber = mock(EventSubscriber.class);
+            router.registerSync(ParticipantContextUpdated.class, subscriber);
+
+            var participantContextId = "test-user";
+            var did = "did:web:" + participantContextId;
+
+            identityHub.createParticipant(participantContextId);
+            assertThat(identityHub.getDidResourceForParticipant(did).getState()).isEqualTo(DidState.PUBLISHED.code());
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .post("/v1beta/participants/%s/state?isActive=false".formatted(participantContextId))
+                    .then()
+                    .log().ifError()
+                    .statusCode(204);
+
+            var updatedParticipant = participantContextService.getParticipantContext(participantContextId).orElseThrow(f -> new EdcException(f.getFailureDetail()));
+            assertThat(updatedParticipant.getState()).isEqualTo(ParticipantContextState.DEACTIVATED.code());
+            assertThat(identityHub.getDidResourceForParticipant(did).getState()).isEqualTo(DidState.UNPUBLISHED.code());
+
+            // verify the correct event was emitted
+            verify(subscriber).on(argThat(env -> {
+                var evt = (ParticipantContextUpdated) env.getPayload();
+                return evt.getParticipantContextId().equals(participantContextId) && evt.getNewState() == ParticipantContextState.DEACTIVATED;
+            }));
+        }
+
+        @Test
+        void deleteParticipant(IdentityHub identityHub, Vault vault) {
+            var participantContextId = "another-user";
+            identityHub.createParticipant(participantContextId);
+            assertThat(identityHub.getDidForParticipant(participantContextId)).hasSize(1);
+
+            var pc = identityHub.getParticipant(participantContextId);
+            var alias = identityHub.getKeyPairsForParticipant(participantContextId).stream().findFirst().map(KeyPairResource::getPrivateKeyAlias).orElseThrow();
+            var apiTokenAlias = pc.getApiTokenAlias();
+
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .delete("/v1beta/participants/%s".formatted(participantContextId))
+                    .then()
+                    .log().ifError()
+                    .statusCode(204);
+
+            assertThat(identityHub.getDidForParticipant(participantContextId)).isEmpty();
+            assertThat(identityHub.getKeyPairsForParticipant(participantContextId)).isEmpty();
+            assertThat(vault.resolveSecret(alias)).isNull();
+            assertThat(vault.resolveSecret(apiTokenAlias)).isNull();
+        }
+
+        @Test
+        void regenerateToken(IdentityHub identityHub) {
+            var adminAuth = authorizeUser(SUPER_USER, identityHub);
+            var participantContextId = "another-user";
+            var userAuth = authorizeUser(participantContextId, identityHub);
+
+            assertThat(Arrays.asList(userAuth, adminAuth))
+                    .allSatisfy(t -> identityHub.getIdentityEndpoint().baseRequest()
+                            .header(t)
+                            .contentType(ContentType.JSON)
+                            .post("/v1beta/participants/%s/token".formatted(participantContextId))
+                            .then()
+                            .log().ifError()
+                            .statusCode(200)
+                            .body(notNullValue()));
+        }
+
+        @Test
+        void updateScopes(IdentityHub identityHub) {
+            var participantContextId = "some-user";
+            identityHub.createParticipant(participantContextId);
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .contentType(ContentType.JSON)
+                    .body(List.of("role1", "role2", "admin"))
+                    .put("/v1beta/participants/%s/scopes".formatted(participantContextId))
+                    .then()
+                    .log().ifError()
+                    .statusCode(204);
+
+            assertThat(identityHub.getParticipant(participantContextId).getScopes()).containsExactlyInAnyOrder("role1", "role2", "admin");
+        }
+
+        @ParameterizedTest(name = "Expect 403, role = {0}")
+        @ValueSource(strings = {"some-role", "admin"})
+        void updateScopes_whenNotSuperuser(String role, IdentityHub identityHub) {
+            var participantContextId = "some-user";
+            var userAuth = authorizeUser(participantContextId, identityHub);
+
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .header(userAuth)
+                    .contentType(ContentType.JSON)
+                    .body(List.of(role))
+                    .put("/v1beta/participants/%s/scopes".formatted(participantContextId))
+                    .then()
+                    .log().ifError()
+                    .statusCode(403);
+        }
+
+        @Test
+        void getAll(IdentityHub identityHub) {
+            range(0, 10)
+                    .forEach(i -> {
+                        var participantContextId = "user" + i;
+                        identityHub.createParticipant(participantContextId);
+                    });
+            var found = identityHub.getIdentityEndpoint().baseRequest()
+                    .contentType(JSON)
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .get("/v1beta/participants")
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(200)
+                    .extract().body().as(IdentityHubParticipantContext[].class);
+            assertThat(found).hasSize(11); //10 + 1 for the super user
+        }
+
+        @Test
+        void getAll_withPaging(IdentityHub identityHub) {
+            range(0, 10)
+                    .forEach(i -> {
+                        var participantContextId = "user" + i;
+                        identityHub.createParticipant(participantContextId); // implicitly creates a keypair
+                    });
+            var found = identityHub.getIdentityEndpoint().baseRequest()
+                    .contentType(JSON)
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .get("/v1beta/participants?offset=2&limit=4")
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(200)
+                    .extract().body().as(IdentityHubParticipantContext[].class);
+            assertThat(found).hasSize(4);
+        }
+
+        @Test
+        void getAll_withDefaultPaging(IdentityHub identityHub) {
+            IntStream.range(0, 70)
+                    .forEach(i -> {
+                        var participantContextId = "user" + i;
+                        identityHub.createParticipant(participantContextId); // implicitly creates a keypair
+                    });
+            var found = identityHub.getIdentityEndpoint().baseRequest()
+                    .contentType(JSON)
+                    .header(authorizeUser(SUPER_USER, identityHub))
+                    .get("/v1beta/participants")
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(200)
+                    .extract().body().as(IdentityHubParticipantContext[].class);
+            assertThat(found).hasSize(50);
+        }
+
+        @Test
+        void getAll_notAuthorized(IdentityHub identityHub) {
+            var attackerAuth = authorizeUser("attacker", identityHub);
+
+            range(0, 10)
+                    .forEach(i -> {
+                        var participantContextId = "user" + i;
+                        identityHub.createParticipant(participantContextId); // implicitly creates a keypair
+                    });
+            identityHub.getIdentityEndpoint().baseRequest()
+                    .contentType(JSON)
+                    .header(attackerAuth)
+                    .get("/v1beta/participants")
+                    .then()
+                    .log().ifValidationFails()
+                    .statusCode(403);
+        }
+
+        protected abstract Header authorizeUser(String participantContextId, IdentityHub identityHub);
+
+    }
+
+    @Nested
+    @EndToEndTest
+    class InMemory extends Tests {
+
+        @RegisterExtension
+        static final RuntimeExtension IDENTITY_HUB_EXTENSION = ComponentRuntimeExtension.Builder.newInstance()
+                .name(IH_RUNTIME_NAME)
+                .modules(DefaultRuntimes.IdentityHub.MODULES)
+                .endpoints(DefaultRuntimes.IdentityHub.ENDPOINTS.build())
+                .configurationProvider(DefaultRuntimes.IdentityHub::config)
+                .paramProvider(IdentityHub.class, IdentityHub::forContext)
+                .build();
+
+        @Override
+        protected Header authorizeUser(String participantContextId, IdentityHub identityHub) {
+            return authorizeTokenBased(participantContextId, identityHub);
+        }
+    }
+
+    @Nested
+    @PostgresqlIntegrationTest
+    class Postgres extends Tests {
+
+        @Order(0)
+        @RegisterExtension
+        static final PostgresqlEndToEndExtension POSTGRESQL_EXTENSION = new PostgresqlEndToEndExtension();
+        private static final String DB_NAME = "runtime";
+
+        @Order(1)
+        @RegisterExtension
+        static final BeforeAllCallback POSTGRES_CONTAINER_STARTER = context -> {
+            POSTGRESQL_EXTENSION.createDatabase(DB_NAME);
+        };
+
+        @Order(2)
+        @RegisterExtension
+        static final RuntimeExtension IDENTITY_HUB_EXTENSION = ComponentRuntimeExtension.Builder.newInstance()
+                .name(IH_RUNTIME_NAME)
+                .modules(DefaultRuntimes.IdentityHub.SQL_MODULES)
+                .endpoints(DefaultRuntimes.IdentityHub.ENDPOINTS.build())
+                .configurationProvider(DefaultRuntimes.IdentityHub::config)
+                .configurationProvider(() -> POSTGRESQL_EXTENSION.configFor(DB_NAME))
+                .paramProvider(IdentityHub.class, IdentityHub::forContext)
+                .build();
+
+        @Override
+        protected Header authorizeUser(String participantContextId, IdentityHub identityHub) {
+            return authorizeTokenBased(participantContextId, identityHub);
+        }
+    }
+
+    @Nested
+    @EndToEndTest
+    class InMemoryOauth2 extends Tests {
+
+        private static final String ISSUER = "issuer";
+
+        @Order(0)
+        @RegisterExtension
+        static final OauthServerEndToEndExtension OAUTH_2_EXTENSION = OauthServerEndToEndExtension.Builder.newInstance()
+                .issuer(ISSUER)
+                .build();
+
+        @Order(1)
+        @RegisterExtension
+        static final RuntimeExtension IDENTITY_HUB_EXTENSION = ComponentRuntimeExtension.Builder.newInstance()
+                .name(IH_RUNTIME_NAME)
+                .modules(DefaultRuntimes.IdentityHub.MODULES_OAUTH2)
+                .endpoints(DefaultRuntimes.IdentityHub.ENDPOINTS.build())
+                .configurationProvider(DefaultRuntimes.IdentityHub::config)
+                .configurationProvider(OAUTH_2_EXTENSION::getConfig)
+                .paramProvider(IdentityHub.class, IdentityHub::forContext)
+                .build();
+
+        @Override
+        protected Header authorizeUser(String participantContextId, IdentityHub identityHub) {
+            return authorizeOauth2(participantContextId, identityHub, OAUTH_2_EXTENSION.getAuthServer());
+        }
+    }
+
+    @Nested
+    @EndToEndTest
+    class PostgresOauth2 extends Tests {
+
+        @Order(0)
+        @RegisterExtension
+        static final PostgresqlEndToEndExtension POSTGRESQL_EXTENSION = new PostgresqlEndToEndExtension();
+        private static final String ISSUER = "issuer";
+        @Order(0)
+        @RegisterExtension
+        static final OauthServerEndToEndExtension OAUTH_2_EXTENSION = OauthServerEndToEndExtension.Builder.newInstance()
+                .issuer(ISSUER)
+                .build();
+        private static final String DB_NAME = "runtime";
+        @Order(1)
+        @RegisterExtension
+        static final BeforeAllCallback POSTGRES_CONTAINER_STARTER = context -> {
+            POSTGRESQL_EXTENSION.createDatabase(DB_NAME);
+        };
+
+        @Order(2)
+        @RegisterExtension
+        static final RuntimeExtension IDENTITY_HUB_EXTENSION = ComponentRuntimeExtension.Builder.newInstance()
+                .name(IH_RUNTIME_NAME)
+                .modules(DefaultRuntimes.IdentityHub.SQL_OAUTH2_MODULES)
+                .endpoints(DefaultRuntimes.IdentityHub.ENDPOINTS.build())
+                .configurationProvider(DefaultRuntimes.IdentityHub::config)
+                .configurationProvider(() -> POSTGRESQL_EXTENSION.configFor(DB_NAME))
+                .configurationProvider(OAUTH_2_EXTENSION::getConfig)
+                .paramProvider(IdentityHub.class, IdentityHub::forContext)
+                .build();
+
+        @Override
+        protected Header authorizeUser(String participantContextId, IdentityHub identityHub) {
+            return authorizeOauth2(participantContextId, identityHub, OAUTH_2_EXTENSION.getAuthServer());
+        }
+    }
+}

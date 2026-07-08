@@ -20,8 +20,7 @@ plugins {
 dependencies {
 
     api(project(":spi:verifiable-credential-spi"))
-    api(project(":spi:identity-hub-store-spi"))
-    implementation(libs.edc.spi.transaction)
+    implementation(libs.edc.spi.core)
 
     testImplementation(libs.edc.junit)
 }

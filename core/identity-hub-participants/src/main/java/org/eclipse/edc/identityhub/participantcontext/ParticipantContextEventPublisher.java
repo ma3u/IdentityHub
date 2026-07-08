@@ -20,60 +20,63 @@ import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantCont
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextEvent;
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextListener;
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextUpdated;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContext;
+import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityHubParticipantContext;
 import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantManifest;
 import org.eclipse.edc.spi.event.EventEnvelope;
 import org.eclipse.edc.spi.event.EventRouter;
+import org.eclipse.edc.spi.telemetry.Telemetry;
 
 import java.time.Clock;
 
 public class ParticipantContextEventPublisher implements ParticipantContextListener {
     private final Clock clock;
     private final EventRouter eventRouter;
+    private final Telemetry telemetry;
 
-    public ParticipantContextEventPublisher(Clock clock, EventRouter eventRouter) {
+    public ParticipantContextEventPublisher(Clock clock, EventRouter eventRouter, Telemetry telemetry) {
         this.clock = clock;
         this.eventRouter = eventRouter;
+        this.telemetry = telemetry;
     }
 
     @Override
-    public void created(ParticipantContext newContext, ParticipantManifest manifest) {
+    public void created(IdentityHubParticipantContext newContext, ParticipantManifest manifest) {
         var event = ParticipantContextCreated.Builder.newInstance()
-                .participantId(newContext.getParticipantId())
+                .participantContextId(newContext.getParticipantContextId())
                 .manifest(manifest)
                 .build();
         publish(event);
     }
 
     @Override
-    public void updated(ParticipantContext updatedContext) {
+    public void updated(IdentityHubParticipantContext updatedContext) {
         var event = ParticipantContextUpdated.Builder.newInstance()
-                .participantId(updatedContext.getParticipantId())
+                .participantContextId(updatedContext.getParticipantContextId())
                 .newState(updatedContext.getStateAsEnum())
                 .build();
         publish(event);
     }
 
     @Override
-    public void deleting(ParticipantContext deletedContext) {
+    public void deleting(IdentityHubParticipantContext deletedContext) {
         var event = ParticipantContextDeleting.Builder.newInstance()
-                .participantId(deletedContext.getParticipantId())
+                .participantContextId(deletedContext.getParticipantContextId())
                 .participant(deletedContext)
                 .build();
         publish(event);
     }
 
     @Override
-    public void deleted(ParticipantContext deletedContext) {
+    public void deleted(IdentityHubParticipantContext deletedContext) {
         var event = ParticipantContextDeleted.Builder.newInstance()
-                .participantId(deletedContext.getParticipantId())
+                .participantContextId(deletedContext.getParticipantContextId())
                 .build();
         publish(event);
     }
 
     private void publish(ParticipantContextEvent event) {
         var envelope = EventEnvelope.Builder.newInstance()
-                .payload(event)
+                .payload(event.withTraceContext(telemetry.getCurrentTraceContext()))
                 .at(clock.millis())
                 .build();
         eventRouter.publish(envelope);

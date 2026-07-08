@@ -20,6 +20,8 @@ import org.eclipse.edc.identityhub.spi.participantcontext.model.IdentityResource
 import org.eclipse.edc.policy.model.Policy;
 
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.eclipse.edc.identityhub.spi.verifiablecredentials.model.VcStatus.EXPIRED;
 import static org.eclipse.edc.identityhub.spi.verifiablecredentials.model.VcStatus.REVOKED;
@@ -31,14 +33,23 @@ import static org.eclipse.edc.identityhub.spi.verifiablecredentials.model.VcStat
  * specifically the issuance and re-issuance policies as well as a representation of the VC
  */
 public class VerifiableCredentialResource extends IdentityResource {
+    private Map<String, Object> metadata = new HashMap<>();
     private int state;
     private Instant timeOfLastStatusUpdate;
     private Policy issuancePolicy;
     private Policy reissuancePolicy;
     private VerifiableCredentialContainer verifiableCredential;
+    private CredentialUsage usage = CredentialUsage.Holder;
 
     private VerifiableCredentialResource() {
 
+    }
+
+    /**
+     * Holds metadata about a credential, for example could hold data if the credential is a status list credential
+     */
+    public Map<String, Object> getMetadata() {
+        return metadata;
     }
 
     public int getState() {
@@ -50,10 +61,12 @@ public class VerifiableCredentialResource extends IdentityResource {
         return VcStatus.from(state);
     }
 
+    @Deprecated(since = "0.11.0")
     public Policy getIssuancePolicy() {
         return issuancePolicy;
     }
 
+    @Deprecated(since = "0.11.0")
     public Policy getReissuancePolicy() {
         return reissuancePolicy;
     }
@@ -99,6 +112,27 @@ public class VerifiableCredentialResource extends IdentityResource {
         timeOfLastStatusUpdate = Instant.now();
     }
 
+    public Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    public CredentialUsage getUsage() {
+        return usage;
+    }
+
+    @Override
+    public String toString() {
+        return "VerifiableCredentialResource{" +
+                "usage=" + usage +
+                ", state=" + state +
+                ", timeOfLastStatusUpdate=" + timeOfLastStatusUpdate +
+                ", issuancePolicy=" + issuancePolicy +
+                ", reissuancePolicy=" + reissuancePolicy +
+                ", verifiableCredential=" + verifiableCredential +
+                ", metadata=" + metadata +
+                '}';
+    }
+
     public static class Builder extends IdentityResource.Builder<VerifiableCredentialResource, Builder> {
 
         protected Builder(VerifiableCredentialResource resource) {
@@ -107,6 +141,33 @@ public class VerifiableCredentialResource extends IdentityResource {
 
         public static Builder newInstance() {
             return new Builder(new VerifiableCredentialResource());
+        }
+
+        /**
+         * Initializes a new {@link VerifiableCredentialResource} intended for use as {@link CredentialUsage#Holder}.
+         */
+        public static Builder newHolder() {
+            var resource = new VerifiableCredentialResource();
+            resource.usage = CredentialUsage.Holder;
+            return new Builder(resource);
+        }
+
+        /**
+         * Initializes a new {@link VerifiableCredentialResource} intended for use as {@link CredentialUsage#StatusList}.
+         */
+        public static Builder newStatusList() {
+            var resource = new VerifiableCredentialResource();
+            resource.usage = CredentialUsage.StatusList;
+            return new Builder(resource);
+        }
+
+        /**
+         * Initializes a new {@link VerifiableCredentialResource} intended for use as {@link CredentialUsage#IssuanceTracking}.
+         */
+        public static Builder newIssuanceTracker() {
+            var resource = new VerifiableCredentialResource();
+            resource.usage = CredentialUsage.IssuanceTracking;
+            return new Builder(resource);
         }
 
         public Builder state(VcStatus state) {
@@ -124,8 +185,23 @@ public class VerifiableCredentialResource extends IdentityResource {
             return self();
         }
 
+        public Builder metadata(Map<String, Object> metadata) {
+            entity.metadata = metadata;
+            return self();
+        }
+
+        public Builder metadata(String key, Object value) {
+            entity.metadata.put(key, value);
+            return self();
+        }
+
         public Builder credential(VerifiableCredentialContainer credential) {
             entity.verifiableCredential = credential;
+            return self();
+        }
+
+        public Builder usage(CredentialUsage usage) {
+            entity.usage = usage;
             return self();
         }
 

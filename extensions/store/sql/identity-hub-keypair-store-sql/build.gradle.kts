@@ -17,12 +17,12 @@ plugins {
 }
 
 dependencies {
-    api(project(":spi:identity-hub-store-spi"))
-    implementation(libs.edc.lib.sql)
+    api(project(":spi:keypair-spi"))
+    implementation(libs.edc.lib.core)
     implementation(libs.edc.sql.bootstrapper)
-    implementation(libs.edc.spi.transaction.datasource)
+    implementation(libs.edc.spi.core)
 
-    testImplementation(testFixtures(project(":spi:identity-hub-store-spi")))
+    testImplementation(testFixtures(project(":spi:keypair-spi")))
     testImplementation(testFixtures(libs.edc.sql.test.fixtures))
     testImplementation(libs.edc.junit)
 }

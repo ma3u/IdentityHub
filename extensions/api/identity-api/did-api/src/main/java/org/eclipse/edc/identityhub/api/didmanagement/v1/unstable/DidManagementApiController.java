@@ -24,24 +24,27 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.SecurityContext;
+import org.eclipse.edc.api.auth.spi.AuthorizationService;
+import org.eclipse.edc.api.auth.spi.RequiredScope;
 import org.eclipse.edc.iam.did.spi.document.DidDocument;
 import org.eclipse.edc.iam.did.spi.document.Service;
-import org.eclipse.edc.identithub.spi.did.DidDocumentService;
-import org.eclipse.edc.identithub.spi.did.model.DidResource;
-import org.eclipse.edc.identithub.spi.did.model.DidState;
 import org.eclipse.edc.identityhub.api.Versions;
-import org.eclipse.edc.identityhub.spi.AuthorizationService;
+import org.eclipse.edc.identityhub.spi.did.DidDocumentService;
+import org.eclipse.edc.identityhub.spi.did.model.DidResource;
+import org.eclipse.edc.identityhub.spi.did.model.DidState;
 import org.eclipse.edc.spi.query.QuerySpec;
 import org.eclipse.edc.spi.result.ServiceResult;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Collection;
 
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
-import static org.eclipse.edc.identityhub.spi.AuthorizationResultHandler.exceptionMapper;
+import static org.eclipse.edc.identityhub.spi.authorization.AuthorizationResultHandler.exceptionMapper;
 
 @Consumes(APPLICATION_JSON)
 @Produces(APPLICATION_JSON)
-@Path(Versions.UNSTABLE + "/participants/{participantId}/dids")
+@Path(Versions.UNSTABLE + "/participants/{participantContextId}/dids")
 public class DidManagementApiController implements DidManagementApi {
 
     private final DidDocumentService documentService;
@@ -54,18 +57,22 @@ public class DidManagementApiController implements DidManagementApi {
 
     @Override
     @POST
+    @RequiredScope("identity-api:dids:write")
     @Path("/publish")
-    public void publishDid(DidRequestPayload didRequestPayload, @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, didRequestPayload.did(), DidResource.class)
+    public void publishDid(@PathParam("participantContextId") String participantContextId, DidRequestPayload didRequestPayload, @Context SecurityContext securityContext) {
+
+        authorizationService.authorize(securityContext, participantContextId, didRequestPayload.did(), DidResource.class)
                 .compose(u -> documentService.publish(didRequestPayload.did()))
                 .orElseThrow(exceptionMapper(DidResource.class, didRequestPayload.did()));
     }
 
     @Override
     @POST
+    @RequiredScope("identity-api:dids:write")
     @Path("/unpublish")
-    public void unpublishDid(DidRequestPayload didRequestPayload, @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, didRequestPayload.did(), DidResource.class)
+    public void unpublishDid(@PathParam("participantContextId") String participantContextId, DidRequestPayload didRequestPayload, @Context SecurityContext securityContext) {
+
+        authorizationService.authorize(securityContext, participantContextId, didRequestPayload.did(), DidResource.class)
                 .compose(u -> documentService.unpublish(didRequestPayload.did()))
                 .orElseThrow(exceptionMapper(DidDocument.class, didRequestPayload.did()));
     }
@@ -73,19 +80,21 @@ public class DidManagementApiController implements DidManagementApi {
 
     @POST
     @Path("/query")
+    @RequiredScope("identity-api:dids:read")
     @Override
-    public Collection<DidDocument> queryDids(QuerySpec querySpec, @Context SecurityContext securityContext) {
+    public Collection<DidDocument> queryDids(@PathParam("participantContextId") String participantContextId, QuerySpec querySpec, @Context SecurityContext securityContext) {
         return documentService.queryDocuments(querySpec)
                 .orElseThrow(exceptionMapper(DidDocument.class, null))
-                .stream().filter(dd -> authorizationService.isAuthorized(securityContext, dd.getId(), DidResource.class).succeeded())
+                .stream().filter(dd -> authorizationService.authorize(securityContext, participantContextId, dd.getId(), DidResource.class).succeeded())
                 .toList();
     }
 
     @Override
     @POST
+    @RequiredScope("identity-api:dids:read")
     @Path("/state")
-    public String getDidState(DidRequestPayload request, @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, request.did(), DidResource.class)
+    public String getDidState(@PathParam("participantContextId") String participantContextId, DidRequestPayload request, @Context SecurityContext securityContext) {
+        authorizationService.authorize(securityContext, participantContextId, request.did(), DidResource.class)
                 .orElseThrow(exceptionMapper(DidResource.class, request.did()));
         var byId = documentService.findById(request.did());
         return byId != null ? DidState.from(byId.getState()).toString() : null;
@@ -93,35 +102,56 @@ public class DidManagementApiController implements DidManagementApi {
 
     @Override
     @POST
+    @RequiredScope("identity-api:dids:write")
     @Path("/{did}/endpoints")
-    public void addDidEndpoint(@PathParam("did") String did, Service service, @QueryParam("autoPublish") boolean autoPublish,
+    public void addDidEndpoint(@PathParam("participantContextId") String participantContextId,
+                               @PathParam("did") String did,
+                               Service service,
+                               @QueryParam("autoPublish") boolean autoPublish,
                                @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, did, DidResource.class)
-                .compose(u -> documentService.addService(did, service))
-                .compose(v -> autoPublish ? documentService.publish(did) : ServiceResult.success())
-                .orElseThrow(exceptionMapper(Service.class, did));
+        var decodedDid = decodeDid(did);
+        authorizationService.authorize(securityContext, participantContextId, decodedDid, DidResource.class)
+                .compose(u -> documentService.addService(decodedDid, service))
+                .compose(v -> autoPublish ? documentService.publish(decodedDid) : ServiceResult.success())
+                .orElseThrow(exceptionMapper(Service.class, decodedDid));
     }
 
     @Override
     @PATCH
+    @RequiredScope("identity-api:dids:write")
     @Path("/{did}/endpoints")
-    public void replaceDidEndpoint(@PathParam("did") String did, Service service, @QueryParam("autoPublish") boolean autoPublish,
+    public void replaceDidEndpoint(@PathParam("participantContextId") String participantContextId,
+                                   @PathParam("did") String did,
+                                   Service service,
+                                   @QueryParam("autoPublish") boolean autoPublish,
                                    @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, did, DidResource.class)
-                .compose(u -> documentService.replaceService(did, service))
-                .compose(v -> autoPublish ? documentService.publish(did) : ServiceResult.success())
-                .orElseThrow(exceptionMapper(Service.class, did));
+        var decodedDid = decodeDid(did);
+
+        authorizationService.authorize(securityContext, participantContextId, decodedDid, DidResource.class)
+                .compose(u -> documentService.replaceService(decodedDid, service))
+                .compose(v -> autoPublish ? documentService.publish(decodedDid) : ServiceResult.success())
+                .orElseThrow(exceptionMapper(Service.class, decodedDid));
     }
+
 
     @Override
     @DELETE
+    @RequiredScope("identity-api:dids:write")
     @Path("/{did}/endpoints")
-    public void deleteDidEndpoint(@PathParam("did") String did, @QueryParam("serviceId") String serviceId, @QueryParam("autoPublish") boolean autoPublish,
+    public void deleteDidEndpoint(@PathParam("participantContextId") String participantContextId,
+                                  @PathParam("did") String did,
+                                  @QueryParam("serviceId") String serviceId,
+                                  @QueryParam("autoPublish") boolean autoPublish,
                                   @Context SecurityContext securityContext) {
-        authorizationService.isAuthorized(securityContext, did, DidResource.class)
-                .compose(u -> documentService.removeService(did, serviceId))
-                .compose(v -> autoPublish ? documentService.publish(did) : ServiceResult.success())
-                .orElseThrow(exceptionMapper(Service.class, did));
+        var decodedDid = decodeDid(did);
+
+        authorizationService.authorize(securityContext, participantContextId, decodedDid, DidResource.class)
+                .compose(u -> documentService.removeService(decodedDid, serviceId))
+                .compose(v -> autoPublish ? documentService.publish(decodedDid) : ServiceResult.success())
+                .orElseThrow(exceptionMapper(Service.class, decodedDid));
     }
 
+    private String decodeDid(String encoded) {
+        return new String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8);
+    }
 }

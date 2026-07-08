@@ -1,6 +1,7 @@
 name: Run Tests
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [ main, release/*, bugfix/* ]
@@ -22,7 +23,7 @@ jobs:
   Checkstyle:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: eclipse-edc/.github/.github/actions/setup-build@main
       - name: Run Checkstyle
         run: ./gradlew checkstyleMain checkstyleTest checkstyleTestFixtures
@@ -30,57 +31,23 @@ jobs:
   Javadoc:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: eclipse-edc/.github/.github/actions/setup-build@main
       - name: Run Javadoc
         run: ./gradlew javadoc
 
-  Verify-Launcher:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: eclipse-edc/.github/.github/actions/setup-build@main
-
-      - name: 'Build launcher'
-        run: ./gradlew :launcher:identityhub:shadowJar
-
-      - name: 'Build Docker image'
-        run: docker build -t identity-hub ./launcher/identityhub
-
-      - name: 'Start Identity Hub'
-        run: |
-          docker run -d --rm --name identity-hub \
-            -e "WEB_HTTP_IDENTITY_PORT=8182" \
-            -e "WEB_HTTP_IDENTITY_PATH=/api/identity" \
-            -e "WEB_HTTP_PRESENTATION_PORT=10001" \
-            -e "WEB_HTTP_PRESENTATION_PATH=/api/presentation" \
-            -e "EDC_API_ACCOUNTS_KEY=password" \
-            identity-hub:latest
-
-      - name: 'Wait for Identity Hub to be healthy'
-        uses: raschmitt/wait-for-healthy-container@v1
-        with:
-          container-name: identity-hub
-          timeout: 60
-
   Test:
-    permissions:
-      checks: write
-      pull-requests: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: eclipse-edc/.github/.github/actions/setup-build@main
-      - name: 'Unit and system tests'
+      - name: Unit tests
         run: ./gradlew test
-        timeout-minutes: 10
-        env:
-          INTEGRATION_TEST: true
 
   Integration-Tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: eclipse-edc/.github/.github/actions/setup-build@main
 
       - name: Component Tests
@@ -89,11 +56,20 @@ jobs:
   Postgresql-Integration-Tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: eclipse-edc/.github/.github/actions/setup-build@main
 
       - name: Postgresql Tests
         run: ./gradlew compileJava compileTestJava test -DincludeTags="PostgresqlIntegrationTest"
+
+  TCK-Tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: eclipse-edc/.github/.github/actions/setup-build@main
+
+      - name: TCK Tests
+        run: ./gradlew compileJava compileTestJava test -DincludeTags="TckTest" -PverboseTest=true
 
   Verify-OpenApi:
     if: github.event_name == 'pull_request'

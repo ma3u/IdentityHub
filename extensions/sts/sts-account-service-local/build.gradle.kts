@@ -20,8 +20,10 @@ plugins {
 dependencies {
 
     api(project(":spi:participant-context-spi"))
-    implementation(libs.edc.sts.spi)
+    api(project(":spi:identity-hub-spi")) // participant STS
+    api(project(":spi:keypair-spi")) // keypair resource store
+    implementation(libs.edc.lib.core)
+    implementation(project(":spi:sts-spi"))
     implementation(libs.edc.spi.core)
-    implementation(libs.edc.spi.transaction)
     testImplementation(libs.edc.junit)
 }

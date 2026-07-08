@@ -19,6 +19,7 @@ import org.eclipse.edc.junit.annotations.EndToEndTest;
 import org.eclipse.edc.junit.extensions.EmbeddedRuntime;
 import org.eclipse.edc.junit.extensions.RuntimeExtension;
 import org.eclipse.edc.junit.extensions.RuntimePerMethodExtension;
+import org.eclipse.edc.spi.system.configuration.ConfigFactory;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -56,43 +57,14 @@ public class BomSmokeTests {
 
         @RegisterExtension
         protected RuntimeExtension runtime =
-                new RuntimePerMethodExtension(new EmbeddedRuntime("identityhub-bom",
-                        new HashMap<>() {
-
+                new RuntimePerMethodExtension(new EmbeddedRuntime("identityhub-bom", ":dist:bom:identityhub-bom")
+                        .configurationProvider(() -> ConfigFactory.fromMap(new HashMap<>() {
                             {
                                 put("web.http.port", DEFAULT_PORT);
                                 put("web.http.path", DEFAULT_PATH);
-                                put("edc.ih.iam.id", "did:web:test");
                                 put("edc.ih.iam.publickey.path", "/some/path/to/key.pem");
-                                put("web.http.presentation.port", valueOf(getFreePort()));
-                                put("web.http.presentation.path", "/api/resolution");
-                                put("web.http.identity.port", valueOf(getFreePort()));
-                                put("web.http.identity.path", "/api/identity");
-                                put("web.http.version.port", valueOf(getFreePort()));
-                                put("web.http.version.path", "/api/version");
-                                put("edc.sts.account.api.url", "https://sts.com/accounts");
-                                put("edc.sts.accounts.api.auth.header.value", "password");
-                            }
-                        },
-                        ":dist:bom:identityhub-bom"
-                ));
-    }
-
-    @Nested
-    @EndToEndTest
-    class IdentityHubWithSts extends SmokeTest {
-
-        @RegisterExtension
-        protected RuntimeExtension runtime =
-                new RuntimePerMethodExtension(new EmbeddedRuntime("identityhub-with-sts-bom",
-                        new HashMap<>() {
-                            {
-                                put("web.http.port", DEFAULT_PORT);
-                                put("web.http.path", DEFAULT_PATH);
-                                put("edc.ih.iam.id", "did:web:test");
-                                put("edc.ih.iam.publickey.path", "/some/path/to/key.pem");
-                                put("web.http.presentation.port", valueOf(getFreePort()));
-                                put("web.http.presentation.path", "/api/resolution");
+                                put("web.http.credentials.port", valueOf(getFreePort()));
+                                put("web.http.credentials.path", "/api/credentials");
                                 put("web.http.identity.port", valueOf(getFreePort()));
                                 put("web.http.identity.path", "/api/identity");
                                 put("web.http.accounts.port", valueOf(getFreePort()));
@@ -101,10 +73,108 @@ public class BomSmokeTests {
                                 put("web.http.version.path", "/api/version");
                                 put("web.http.sts.port", valueOf(getFreePort()));
                                 put("web.http.sts.path", "/api/sts");
-                                put("edc.api.accounts.key", "password");
+                                put("web.http.did.port", valueOf(getFreePort()));
+                                put("web.http.did.path", "/api/did");
+                                // interaction with embedded STS
+                                put("edc.iam.sts.publickey.id", "test-public-key");
+                                put("edc.iam.sts.privatekey.alias", "test-private-key");
+
                             }
-                        },
-                        ":dist:bom:identityhub-with-sts-bom"
-                ));
+                        })));
+    }
+
+    @Nested
+    @EndToEndTest
+    class IdentityHubWithTransit extends SmokeTest {
+
+        @RegisterExtension
+        protected RuntimeExtension runtime =
+                new RuntimePerMethodExtension(new EmbeddedRuntime("identityhub-bom", ":dist:bom:identityhub-bom", ":core:identity-hub-keypairs-transit")
+                        .configurationProvider(() -> ConfigFactory.fromMap(new HashMap<>() {
+                            {
+                                put("web.http.port", DEFAULT_PORT);
+                                put("web.http.path", DEFAULT_PATH);
+                                put("edc.ih.iam.publickey.path", "/some/path/to/key.pem");
+                                put("web.http.credentials.port", valueOf(getFreePort()));
+                                put("web.http.credentials.path", "/api/credentials");
+                                put("web.http.identity.port", valueOf(getFreePort()));
+                                put("web.http.identity.path", "/api/identity");
+                                put("web.http.accounts.port", valueOf(getFreePort()));
+                                put("web.http.accounts.path", "/api/accounts");
+                                put("web.http.version.port", valueOf(getFreePort()));
+                                put("web.http.version.path", "/api/version");
+                                put("web.http.sts.port", valueOf(getFreePort()));
+                                put("web.http.sts.path", "/api/sts");
+                                put("web.http.did.port", valueOf(getFreePort()));
+                                put("web.http.did.path", "/api/did");
+                                // interaction with embedded STS
+                                put("edc.iam.sts.publickey.id", "test-public-key");
+                                put("edc.iam.sts.privatekey.alias", "test-private-key");
+
+                                // vault config
+                                put("edc.vault.hashicorp.url", "http://example.com/vault");
+                                put("edc.vault.hashicorp.token", "test token");
+                                put("edc.vault.hashicorp.health.check.enabled", "false"); // not needed here
+                            }
+                        })));
+    }
+
+    @Nested
+    @EndToEndTest
+    class IdentityHubOauth2 extends SmokeTest {
+
+        @RegisterExtension
+        protected RuntimeExtension runtime =
+                new RuntimePerMethodExtension(new EmbeddedRuntime("identityhub-oauth2-bom", ":dist:bom:identityhub-oauth2-bom")
+                        .configurationProvider(() -> ConfigFactory.fromMap(new HashMap<>() {
+                            {
+                                put("web.http.port", DEFAULT_PORT);
+                                put("web.http.path", DEFAULT_PATH);
+                                put("edc.ih.iam.publickey.path", "/some/path/to/key.pem");
+                                put("web.http.credentials.port", valueOf(getFreePort()));
+                                put("web.http.credentials.path", "/api/credentials");
+                                put("web.http.identity.port", valueOf(getFreePort()));
+                                put("web.http.identity.path", "/api/identity");
+                                put("web.http.accounts.port", valueOf(getFreePort()));
+                                put("web.http.accounts.path", "/api/accounts");
+                                put("web.http.version.port", valueOf(getFreePort()));
+                                put("web.http.version.path", "/api/version");
+                                put("web.http.sts.port", valueOf(getFreePort()));
+                                put("web.http.sts.path", "/api/sts");
+                                put("web.http.did.port", valueOf(getFreePort()));
+                                put("web.http.did.path", "/api/did");
+                                // interaction with embedded STS
+                                put("edc.iam.sts.publickey.id", "test-public-key");
+                                put("edc.iam.sts.privatekey.alias", "test-private-key");
+
+                                //this is specific to the oauth2-bom
+                                put("edc.iam.oauth2.issuer", "your-expected-issuer");
+                                put("edc.iam.oauth2.jwks.url", "https://example.com/jwks.json");
+                            }
+                        })));
+    }
+
+    @Nested
+    @EndToEndTest
+    class IssuerService extends SmokeTest {
+        @RegisterExtension
+        protected RuntimeExtension runtime =
+                new RuntimePerMethodExtension(new EmbeddedRuntime("issuer-service-bom", ":dist:bom:issuerservice-bom")
+                        .configurationProvider(() -> ConfigFactory.fromMap(new HashMap<>() {
+                            {
+                                put("web.http.port", DEFAULT_PORT);
+                                put("web.http.path", DEFAULT_PATH);
+                                put("web.http.version.port", valueOf(getFreePort()));
+                                put("web.http.version.path", "/api/version");
+                                put("web.http.did.port", valueOf(getFreePort()));
+                                put("web.http.did.path", "/api/did");
+                                put("web.http.issuance.port", valueOf(getFreePort()));
+                                put("edc.sts.account.api.url", "https://sts.com/accounts");
+                                put("edc.sts.accounts.api.auth.header.value", "password");
+                                // interaction with embedded STS
+                                put("edc.iam.sts.publickey.id", "test-public-key");
+                                put("edc.iam.sts.privatekey.alias", "test-private-key");
+                            }
+                        })));
     }
 }

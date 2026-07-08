@@ -15,6 +15,7 @@
 package org.eclipse.edc.identityhub.spi.participantcontext.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.eclipse.edc.participantcontext.spi.types.AbstractParticipantResource;
 
 import java.time.Clock;
 import java.util.Objects;
@@ -25,20 +26,14 @@ import java.util.UUID;
  * Identity resources have an ID, a timestamp, an issuer ID, a holder ID, and a clock.
  * They can be extended with custom properties and behaviors.
  */
-public abstract class IdentityResource extends ParticipantResource {
-    protected String id;
+public abstract class IdentityResource extends AbstractParticipantResource {
     protected long timestamp;
     protected String issuerId;
     protected String holderId;
-    @JsonIgnore
-    protected Clock clock;
 
+    @JsonIgnore
     public Clock getClock() {
         return clock;
-    }
-
-    public String getId() {
-        return id;
     }
 
     public long getTimestamp() {
@@ -53,15 +48,10 @@ public abstract class IdentityResource extends ParticipantResource {
         return holderId;
     }
 
-    public abstract static class Builder<T extends IdentityResource, B extends Builder<T, B>> extends ParticipantResource.Builder<T, B> {
+    public abstract static class Builder<T extends IdentityResource, B extends Builder<T, B>> extends AbstractParticipantResource.Builder<T, B> {
 
         protected Builder(T entity) {
             super(entity);
-        }
-
-        public B id(String id) {
-            entity.id = id;
-            return self();
         }
 
         public B timestamp(long timestamp) {
@@ -74,20 +64,16 @@ public abstract class IdentityResource extends ParticipantResource {
             return self();
         }
 
-        public B clock(Clock clock) {
-            entity.clock = clock;
-            return self();
-        }
-
         public B holderId(String holderId) {
             entity.holderId = holderId;
             return self();
         }
 
+        @Override
         protected T build() {
+            super.build();
             Objects.requireNonNull(entity.issuerId, "Must have an issuer.");
             Objects.requireNonNull(entity.holderId, "Must have a holder.");
-            entity.clock = Objects.requireNonNullElse(entity.clock, Clock.systemUTC());
 
             if (entity.id == null) {
                 entity.id = UUID.randomUUID().toString();
@@ -96,7 +82,7 @@ public abstract class IdentityResource extends ParticipantResource {
             if (entity.timestamp == 0) {
                 entity.timestamp = entity.clock.millis();
             }
-            return super.build();
+            return entity;
         }
     }
 }

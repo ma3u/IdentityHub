@@ -14,22 +14,24 @@
 
 package org.eclipse.edc.identityhub.did;
 
+import com.nimbusds.jose.jwk.JWK;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.instrumentation.annotations.WithSpan;
 import org.eclipse.edc.iam.did.spi.document.DidDocument;
 import org.eclipse.edc.iam.did.spi.document.Service;
 import org.eclipse.edc.iam.did.spi.document.VerificationMethod;
-import org.eclipse.edc.identithub.spi.did.DidDocumentPublisherRegistry;
-import org.eclipse.edc.identithub.spi.did.DidDocumentService;
-import org.eclipse.edc.identithub.spi.did.model.DidResource;
-import org.eclipse.edc.identithub.spi.did.model.DidState;
-import org.eclipse.edc.identithub.spi.did.store.DidResourceStore;
+import org.eclipse.edc.identityhub.spi.did.DidDocumentPublisherRegistry;
+import org.eclipse.edc.identityhub.spi.did.DidDocumentService;
+import org.eclipse.edc.identityhub.spi.did.model.DidResource;
+import org.eclipse.edc.identityhub.spi.did.model.DidState;
+import org.eclipse.edc.identityhub.spi.did.store.DidResourceStore;
 import org.eclipse.edc.identityhub.spi.keypair.events.KeyPairActivated;
 import org.eclipse.edc.identityhub.spi.keypair.events.KeyPairRevoked;
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextUpdated;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContext;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantContextState;
-import org.eclipse.edc.identityhub.spi.participantcontext.model.ParticipantResource;
-import org.eclipse.edc.identityhub.spi.store.ParticipantContextStore;
 import org.eclipse.edc.keys.spi.KeyParserRegistry;
+import org.eclipse.edc.participantcontext.spi.store.ParticipantContextStore;
+import org.eclipse.edc.participantcontext.spi.types.ParticipantContext;
+import org.eclipse.edc.participantcontext.spi.types.ParticipantContextState;
 import org.eclipse.edc.security.token.jwt.CryptoConverter;
 import org.eclipse.edc.spi.event.Event;
 import org.eclipse.edc.spi.event.EventEnvelope;
@@ -37,15 +39,22 @@ import org.eclipse.edc.spi.event.EventSubscriber;
 import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.query.QuerySpec;
 import org.eclipse.edc.spi.result.AbstractResult;
+import org.eclipse.edc.spi.result.Result;
 import org.eclipse.edc.spi.result.ServiceResult;
 import org.eclipse.edc.spi.result.StoreResult;
+import org.eclipse.edc.spi.telemetry.Telemetry;
+import org.eclipse.edc.spi.telemetry.TraceCarrier;
 import org.eclipse.edc.transaction.spi.TransactionContext;
 
 import java.security.KeyPair;
 import java.security.PublicKey;
+import java.text.ParseException;
 import java.util.Collection;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import static org.eclipse.edc.participantcontext.spi.types.ParticipantResource.queryByParticipantContextId;
+import static org.eclipse.edc.spi.result.Result.failure;
 import static org.eclipse.edc.spi.result.ServiceResult.success;
 
 /**
@@ -60,24 +69,27 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
     private final ParticipantContextStore participantContextStore;
     private final Monitor monitor;
     private final KeyParserRegistry keyParserRegistry;
+    private final Telemetry telemetry;
 
     public DidDocumentServiceImpl(TransactionContext transactionContext, DidResourceStore didResourceStore, DidDocumentPublisherRegistry registry,
-                                  ParticipantContextStore participantContextStore, Monitor monitor, KeyParserRegistry keyParserRegistry) {
+                                  ParticipantContextStore participantContextStore, Monitor monitor, KeyParserRegistry keyParserRegistry, Telemetry telemetry) {
         this.transactionContext = transactionContext;
         this.didResourceStore = didResourceStore;
         this.registry = registry;
         this.participantContextStore = participantContextStore;
         this.monitor = monitor;
         this.keyParserRegistry = keyParserRegistry;
+        this.telemetry = telemetry;
     }
 
     @Override
-    public ServiceResult<Void> store(DidDocument document, String participantId) {
+    @WithSpan(value = "did-document.store", kind = SpanKind.INTERNAL)
+    public ServiceResult<Void> store(DidDocument document, String participantContextId) {
         return transactionContext.execute(() -> {
             var res = DidResource.Builder.newInstance()
                     .document(document)
                     .did(document.getId())
-                    .participantId(participantId)
+                    .participantContextId(participantContextId)
                     .state(DidState.GENERATED.code())
                     .build();
             var result = didResourceStore.save(res);
@@ -111,8 +123,8 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
             if (existingResource == null) {
                 return ServiceResult.notFound(notFoundMessage(did));
             }
-            var participantId = existingResource.getParticipantId();
-            return ServiceResult.from(participantContextStore.findById(participantId))
+            var participantContextId = existingResource.getParticipantContextId();
+            return ServiceResult.from(participantContextStore.findById(participantContextId))
                     .map(ParticipantContext::getStateAsEnum)
                     .compose(state -> {
                         var canPublish = state.equals(ParticipantContextState.ACTIVATED);
@@ -128,7 +140,7 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
                         }
                         return ServiceResult.badRequest(("Cannot publish DID '%s' for participant '%s' because the ParticipantContext state is not '%s', " +
                                 "but '%s'.")
-                                .formatted(did, participantId, ParticipantContextState.ACTIVATED, state));
+                                .formatted(did, participantContextId, ParticipantContextState.ACTIVATED, state));
                     });
         });
     }
@@ -141,8 +153,8 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
                 return ServiceResult.notFound(notFoundMessage(did));
             }
 
-            var participantId = existingResource.getParticipantId();
-            return ServiceResult.from(participantContextStore.findById(participantId))
+            var participantContextId = existingResource.getParticipantContextId();
+            return ServiceResult.from(participantContextStore.findById(participantContextId))
                     .map(ParticipantContext::getStateAsEnum)
                     .compose(state -> {
                         var canUnpublish = state.equals(ParticipantContextState.DEACTIVATED);
@@ -163,7 +175,7 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
                         }
                         return ServiceResult.badRequest(("Cannot un-publish DID '%s' for participant '%s' because the ParticipantContext is not '%s' state, " +
                                 "but was '%s'.")
-                                .formatted(did, participantId, ParticipantContextState.DEACTIVATED, state));
+                                .formatted(did, participantContextId, ParticipantContextState.DEACTIVATED, state));
                     });
         });
     }
@@ -244,40 +256,56 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
     @Override
     public <E extends Event> void on(EventEnvelope<E> eventEnvelope) {
         var payload = eventEnvelope.getPayload();
-        if (payload instanceof ParticipantContextUpdated event) {
-            updated(event);
-        } else if (payload instanceof KeyPairRevoked event) {
-            keypairRevoked(event);
-        } else if (payload instanceof KeyPairActivated event) {
-            keyPairActivated(event);
+
+
+        var s = (Supplier<Void>) () -> {
+            if (payload instanceof ParticipantContextUpdated event) {
+                updated(event);
+            } else if (payload instanceof KeyPairRevoked event) {
+                keypairRevoked(event);
+            } else if (payload instanceof KeyPairActivated event) {
+                keyPairActivated(event);
+            } else {
+                monitor.warning("Received event with unexpected payload type: %s".formatted(payload.getClass()));
+            }
+            return null;
+        };
+
+        if (payload instanceof TraceCarrier carrier) {
+            telemetry.contextPropagationMiddleware(s, carrier).get();
         } else {
-            monitor.warning("Received event with unexpected payload type: %s".formatted(payload.getClass()));
+            s.get();
         }
+
     }
 
+    @WithSpan(value = "did-document.keypair-activated", kind = SpanKind.INTERNAL)
     private void keyPairActivated(KeyPairActivated event) {
         transactionContext.execute(() -> {
-            var didResources = findByParticipantId(event.getParticipantId());
+            var didResources = findByParticipantContextId(event.getParticipantContextId());
             if (didResources.isEmpty()) {
-                monitor.warning("No DidResources were found for participant '%s'. No updated will be performed.".formatted(event.getParticipantId()));
+                monitor.warning("No DidResources were found for participant '%s'. No updated will be performed.".formatted(event.getParticipantContextId()));
             }
 
             // add the public key as verification method to all did resources
             var serialized = event.getPublicKeySerialized();
-            var publicKey = keyParserRegistry.parse(serialized);
+            
+            // only convert if not already in JWK format
+            var jwkResult = tryParseJwk(serialized)
+                    .onFailure(f -> monitor.debug("Serialized key is not JWK (message: %s), attempting to convert".formatted(f.getFailureDetail())))
+                    .recover(f -> keyParserRegistry.parse(serialized)
+                            .map(pk -> CryptoConverter.createJwk(new KeyPair((PublicKey) pk, null))));
 
-            if (publicKey.failed()) {
-                monitor.warning("Error adding KeyPair '%s' to DID Document of participant '%s': %s".formatted(event.getKeyPairResource().getId(), event.getParticipantId(), publicKey.getFailureDetail()));
+            if (jwkResult.failed()) {
+                monitor.warning("Error adding KeyPair '%s' to DID Document of participant '%s': %s".formatted(event.getKeyPairResource().getId(), event.getParticipantContextId(), jwkResult.getFailureDetail()));
                 return;
             }
-
-            var jwk = CryptoConverter.createJwk(new KeyPair((PublicKey) publicKey.getContent(), null));
 
             var errors = didResources.stream()
                     .map(dd -> {
                         dd.getDocument().getVerificationMethod().add(VerificationMethod.Builder.newInstance()
                                 .id(event.getKeyId())
-                                .publicKeyJwk(jwk.toJSONObject())
+                                .publicKeyJwk(jwkResult.getContent().toJSONObject())
                                 .controller(dd.getDocument().getId())
                                 .type(event.getKeyType())
                                 .build());
@@ -294,8 +322,17 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
         });
     }
 
+    private Result<JWK> tryParseJwk(String serialized) {
+        try {
+            return Result.success(JWK.parse(serialized));
+        } catch (ParseException e) {
+            return failure("Failed to parse JWK from string: %s".formatted(e));
+        }
+    }
+
+    @WithSpan(value = "did-document.keypair-revoked", kind = SpanKind.INTERNAL)
     private void keypairRevoked(KeyPairRevoked event) {
-        var didResources = findByParticipantId(event.getParticipantId());
+        var didResources = findByParticipantContextId(event.getParticipantContextId());
         var keyId = event.getKeyId();
 
         var errors = didResources.stream()
@@ -310,9 +347,10 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
         }
     }
 
+    @WithSpan(value = "did-document.updated", kind = SpanKind.INTERNAL)
     private void updated(ParticipantContextUpdated event) {
         var newState = event.getNewState();
-        var forParticipant = findByParticipantId(event.getParticipantId());
+        var forParticipant = findByParticipantContextId(event.getParticipantContextId());
         var errors = forParticipant
                 .stream()
                 .map(resource -> switch (newState) {
@@ -329,8 +367,8 @@ public class DidDocumentServiceImpl implements DidDocumentService, EventSubscrib
         }
     }
 
-    private Collection<DidResource> findByParticipantId(String participantId) {
-        return didResourceStore.query(ParticipantResource.queryByParticipantId(participantId).build());
+    private Collection<DidResource> findByParticipantContextId(String participantContextId) {
+        return didResourceStore.query(queryByParticipantContextId(participantContextId).build());
     }
 
 }

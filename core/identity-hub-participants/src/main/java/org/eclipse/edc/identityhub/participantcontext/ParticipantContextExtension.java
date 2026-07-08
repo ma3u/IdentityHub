@@ -14,18 +14,19 @@
 
 package org.eclipse.edc.identityhub.participantcontext;
 
-import org.eclipse.edc.identithub.spi.did.store.DidResourceStore;
-import org.eclipse.edc.identityhub.spi.keypair.KeyPairService;
-import org.eclipse.edc.identityhub.spi.participantcontext.ParticipantContextService;
+import org.eclipse.edc.identityhub.spi.did.store.DidResourceStore;
+import org.eclipse.edc.identityhub.spi.participantcontext.IdentityHubParticipantContextService;
 import org.eclipse.edc.identityhub.spi.participantcontext.StsAccountProvisioner;
 import org.eclipse.edc.identityhub.spi.participantcontext.events.ParticipantContextObservable;
-import org.eclipse.edc.identityhub.spi.store.ParticipantContextStore;
+import org.eclipse.edc.participantcontext.spi.config.service.ParticipantContextConfigService;
+import org.eclipse.edc.participantcontext.spi.store.ParticipantContextStore;
 import org.eclipse.edc.runtime.metamodel.annotation.Extension;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
 import org.eclipse.edc.runtime.metamodel.annotation.Provider;
 import org.eclipse.edc.spi.event.EventRouter;
 import org.eclipse.edc.spi.security.Vault;
 import org.eclipse.edc.spi.system.ServiceExtension;
+import org.eclipse.edc.spi.telemetry.Telemetry;
 import org.eclipse.edc.transaction.spi.TransactionContext;
 
 import java.time.Clock;
@@ -43,8 +44,6 @@ public class ParticipantContextExtension implements ServiceExtension {
     @Inject
     private TransactionContext transactionContext;
     @Inject
-    private KeyPairService keyPairService;
-    @Inject
     private Clock clock;
     @Inject
     private EventRouter eventRouter;
@@ -55,6 +54,10 @@ public class ParticipantContextExtension implements ServiceExtension {
     private StsAccountProvisioner stsAccountProvisioner;
 
     private ParticipantContextObservable participantContextObservable;
+    @Inject
+    private ParticipantContextConfigService configService;
+    @Inject
+    private Telemetry telemetry;
 
     @Override
     public String name() {
@@ -62,15 +65,15 @@ public class ParticipantContextExtension implements ServiceExtension {
     }
 
     @Provider
-    public ParticipantContextService createParticipantService() {
-        return new ParticipantContextServiceImpl(participantContextStore, didResourceStore, vault, transactionContext, participantContextObservable(), stsAccountProvisioner);
+    public IdentityHubParticipantContextService createParticipantService() {
+        return new IdentityHubParticipantContextServiceImpl(participantContextStore, didResourceStore, vault, transactionContext, participantContextObservable(), stsAccountProvisioner, configService);
     }
 
     @Provider
     public ParticipantContextObservable participantContextObservable() {
         if (participantContextObservable == null) {
             participantContextObservable = new ParticipantContextObservableImpl();
-            participantContextObservable.registerListener(new ParticipantContextEventPublisher(clock, eventRouter));
+            participantContextObservable.registerListener(new ParticipantContextEventPublisher(clock, eventRouter, telemetry));
         }
         return participantContextObservable;
     }

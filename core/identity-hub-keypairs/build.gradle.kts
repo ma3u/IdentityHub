@@ -17,11 +17,12 @@ plugins {
 }
 
 dependencies {
-    api(project(":spi:identity-hub-spi"))
-    api(project(":spi:identity-hub-store-spi"))
-    api(libs.edc.spi.transaction)
+    api(project(":spi:keypair-spi"))
+    api(libs.edc.spi.core)
     implementation(project(":core:lib:keypair-lib"))
-    implementation(libs.edc.lib.common.crypto)
-    implementation(libs.edc.core.connector)
+    implementation(libs.edc.lib.core)
+    implementation(libs.opentelemetry.api)
+    implementation(libs.opentelemetry.instrumentation.annotations)
+    runtimeOnly(libs.edc.core.security)
     testImplementation(libs.edc.junit)
 }

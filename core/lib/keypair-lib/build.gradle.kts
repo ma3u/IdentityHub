@@ -3,10 +3,9 @@ plugins {
 }
 
 dependencies {
-    api(libs.edc.lib.keys)
-    implementation(project(":spi:identity-hub-store-spi"))
-    implementation(libs.edc.spi.core)
-    implementation(libs.edc.lib.util)
+    api(project(":spi:keypair-spi"))
+    api(libs.edc.spi.core)
+    implementation(libs.edc.lib.core)
     testImplementation(libs.edc.junit)
     testImplementation(libs.nimbus.jwt)
 }

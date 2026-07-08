@@ -19,10 +19,11 @@ plugins {
 
 dependencies {
 
-    implementation(libs.edc.sts.spi)
+    implementation(project(":spi:sts-spi"))
     implementation(libs.edc.spi.core)
     implementation(project(":spi:participant-context-spi"))
     implementation(project(":spi:keypair-spi"))
     implementation(project(":spi:did-spi"))
+    implementation(libs.opentelemetry.api)
     testImplementation(libs.edc.junit)
 }
