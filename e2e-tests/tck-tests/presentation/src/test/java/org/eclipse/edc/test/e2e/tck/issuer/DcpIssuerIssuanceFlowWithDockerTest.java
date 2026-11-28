@@ -140,7 +140,14 @@ public class DcpIssuerIssuanceFlowWithDockerTest {
                 public <E extends Event> void on(EventEnvelope<E> event) {
                     var holderPid = ((IssuanceReceived) event.getPayload()).getHolderProcessId();
                     var query = QuerySpec.Builder.newInstance().filter(new Criterion("holderPid", "=", holderPid)).build();
-                    issuanceProcessStore.query(query).forEach(ip -> memStore.delete(ip.getId()));
+                    // the state machine may hold a lease on an earlier process, and delete() refuses a leased one
+                    issuanceProcessStore.query(query).forEach(ip -> {
+                        memStore.breakLease(ip);
+                        var deleted = memStore.delete(ip.getId());
+                        if (deleted.failed()) {
+                            throw new IllegalStateException("Could not delete issuance process %s: %s".formatted(ip.getId(), deleted.getFailureDetail()));
+                        }
+                    });
                 }
             });
         }
